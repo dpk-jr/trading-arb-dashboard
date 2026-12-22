@@ -1,7 +1,6 @@
 "use client"
 
 import { useState, useSyncExternalStore, type FormEvent } from "react"
-import { useRouter } from "next/navigation"
 import { useTheme } from "next-themes"
 import { Eye, EyeOff, Lock, Moon, Sun } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -41,7 +40,6 @@ const COPY = {
 } as const
 
 export function LoginForm() {
-  const router = useRouter()
   const { locale, setLocale } = useLocale()
   const { resolvedTheme, setTheme } = useTheme()
   const mounted = useSyncExternalStore(
@@ -75,8 +73,7 @@ export function LoginForm() {
         retryAfterSec?: number
       }
       if (res.ok) {
-        router.replace("/")
-        router.refresh()
+        window.location.assign("/")
         return
       }
       if (res.status === 429) {
