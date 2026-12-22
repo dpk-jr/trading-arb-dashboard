@@ -268,7 +268,60 @@ async function fetchLighterVenue(
   })
 
   const now = Date.now()
+  const since90d = now - 90 * 86400 * 1000
   const day24hAgo = now - 26 * 3600 * 1000
+
+  async function fetchLighterTrades90d(cfg: AccountConfig, accountIndex: number) {
+    let cursor = ""
+    let pages = 0
+    const MAX_PAGES = 12
+    while (pages < MAX_PAGES) {
+      const qs = new URLSearchParams({
+        account_index: String(accountIndex),
+        sort_by: "timestamp",
+        sort_dir: "desc",
+        limit: "100",
+      })
+      if (cursor) qs.set("cursor", cursor)
+      const { data } = await fetchJson<{ trades?: LighterTradeRaw[]; next_cursor?: string }>(
+        `${baseUrl}/api/v1/trades?${qs.toString()}`
+      )
+      const rows = data.trades ?? []
+      pages++
+      let oldestInPage = now
+      for (const t of rows) {
+        const tsMs = t.timestamp > 1e12 ? t.timestamp : t.timestamp * 1000
+        if (tsMs < oldestInPage) oldestInPage = tsMs
+        if (tsMs < since90d) continue
+        const isBid = t.bid_account_id === accountIndex
+        const side: "BUY" | "SELL" = isBid ? "BUY" : "SELL"
+        const isMaker = (isBid && !t.is_maker_ask) || (!isBid && !!t.is_maker_ask)
+        const closedRaw = isBid ? t.bid_account_pnl : t.ask_account_pnl
+        const price = num(t.price)
+        const size = num(t.size)
+        trades.push({
+          id: `${venue}-${t.trade_id_str ?? t.trade_id}`,
+          venue,
+          venueLabel,
+          address: cfg.address,
+          accountLabel: cfg.label,
+          symbol: normalizeSymbol(t.market_symbol),
+          marketKind: t.market_kind ?? "perps",
+          side,
+          size,
+          price,
+          notional: num(t.usd_amount, size * price),
+          fee: 0,
+          closedPnl: closedRaw !== undefined ? num(closedRaw) : null,
+          role: isMaker ? "MAKER" : "TAKER",
+          timestamp: tsMs,
+          txHash: t.tx_hash,
+        })
+      }
+      if (!data.next_cursor || rows.length < 100 || oldestInPage < since90d) break
+      cursor = data.next_cursor
+    }
+  }
 
   await Promise.allSettled(
     subaccountTasks.flatMap(({ cfg, raw }) => [
@@ -306,36 +359,7 @@ async function fetchLighterVenue(
           })
         }
       }),
-      fetchJson<{ trades?: LighterTradeRaw[] }>(
-        `${baseUrl}/api/v1/trades?account_index=${raw.index}&sort_by=timestamp&sort_dir=desc&limit=40`
-      ).then(({ data }) => {
-        for (const t of data.trades ?? []) {
-          const isBid = t.bid_account_id === raw.index
-          const side: "BUY" | "SELL" = isBid ? "BUY" : "SELL"
-          const isMaker = (isBid && !t.is_maker_ask) || (!isBid && !!t.is_maker_ask)
-          const closedRaw = isBid ? t.bid_account_pnl : t.ask_account_pnl
-          const price = num(t.price)
-          const size = num(t.size)
-          trades.push({
-            id: `${venue}-${t.trade_id_str ?? t.trade_id}`,
-            venue,
-            venueLabel,
-            address: cfg.address,
-            accountLabel: cfg.label,
-            symbol: normalizeSymbol(t.market_symbol),
-            marketKind: t.market_kind ?? "perps",
-            side,
-            size,
-            price,
-            notional: num(t.usd_amount, size * price),
-            fee: 0,
-            closedPnl: closedRaw !== undefined ? num(closedRaw) : null,
-            role: isMaker ? "MAKER" : "TAKER",
-            timestamp: t.timestamp > 1e12 ? t.timestamp : t.timestamp * 1000,
-            txHash: t.tx_hash,
-          })
-        }
-      }),
+      fetchLighterTrades90d(cfg, raw.index),
     ])
   )
 
@@ -468,12 +492,15 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
     }),
   ])
 
+  const since90d = Date.now() - 90 * 86400 * 1000
+
   for (const { cfg, chRes, fillsRes } of acctBundles) {
     let fillsList: TxFlowFill[] = []
     if (fillsRes.status === "fulfilled") {
       const raw = fillsRes.value.data.data
       fillsList = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : []
       for (const f of fillsList) {
+        if (f.time < since90d) continue
         const price = num(f.px)
         const size = num(f.sz)
         trades.push({
@@ -689,6 +716,8 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
   const marketLegs: ArbitrageLeg[] = []
   const errors: string[] = []
 
+  const since90d = Date.now() - 90 * 86400 * 1000
+
   const [mktRes, ...acctBundles] = await Promise.all([
     fetchJson<{ markets?: ArcusMarketRaw[] }>("https://api.arcus.xyz/v1/markets").then(
       (r) => ({ ok: true as const, data: r.data }),
@@ -697,7 +726,7 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
     ...configs.map(async (cfg) => {
       const [accRes, fillsRes, portRes] = await Promise.allSettled([
         fetchJson<ArcusAccountRaw>(`https://api.arcus.xyz/v1/account?address=${cfg.address}`),
-        fetchJson<{ fills?: ArcusFillRaw[] }>(`https://api.arcus.xyz/v1/fills?address=${cfg.address}`),
+        fetchJson<{ fills?: ArcusFillRaw[] }>(`https://api.arcus.xyz/v1/fills?address=${cfg.address}&from=${since90d * 1000}&limit=200`),
         fetchJson<ArcusPortfolioRaw>(`https://api.arcus.xyz/v1/portfolio?address=${cfg.address}`),
       ])
       return { cfg, accRes, fillsRes, portRes }

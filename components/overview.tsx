@@ -1,7 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
-import { ArrowLeftRight, DollarSign, Layers, MoreHorizontal, TrendingUp } from "lucide-react"
+import { MoreHorizontal } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import {
@@ -15,7 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import type { DashboardPayload, VenueId } from "@/lib/types"
 import { useLocale } from "./providers"
-import { ColorChip, popupClass, menuItemClass } from "./primitives"
+import { popupClass, menuItemClass } from "./primitives"
 import type { NavSection } from "./sidebar"
 
 const fmtUsd = (n: number, signed = false) => {
@@ -42,7 +41,6 @@ export function Overview({
 }) {
   const { t } = useLocale()
 
-  // Compute venue-filtered KPIs if a single venue is selected in the sidebar
   const accounts = selectedVenue === "all" ? data.accounts : data.accounts.filter((a) => a.venue === selectedVenue)
   const positions = selectedVenue === "all" ? data.positions : data.positions.filter((p) => p.venue === selectedVenue)
   const arbs =
@@ -61,22 +59,13 @@ export function Overview({
   const topArb = arbs[0]
   const actionableCount = arbs.filter((a) => a.signal === "ACTIONABLE").length
 
-  const fmtCompact = (n: number) =>
-    "$" +
-    Math.abs(n).toLocaleString("en-US", {
-      minimumFractionDigits: Math.abs(n) < 10 ? 2 : 0,
-      maximumFractionDigits: Math.abs(n) < 10 ? 2 : 0,
-    })
-
   const cards: Array<{
     id: string
     title: string
     value: string
     deltaText: string
-    deltaPositive: boolean | null
+    deltaTone: "positive" | "negative" | "neutral"
     subtext: string
-    color: string
-    icon: ReactNode
     targetSection: NavSection
     breakdown: Array<[string, string]>
   }> = [
@@ -85,10 +74,8 @@ export function Overview({
       title: t.kpiEquity,
       value: fmtUsd(equity),
       deltaText: fmtUsd(avail),
-      deltaPositive: null,
+      deltaTone: "neutral",
       subtext: t.kpiEquitySub,
-      color: "#0C8076",
-      icon: <DollarSign className="size-4 text-[#C6FFFC]" strokeWidth={2.2} />,
       targetSection: "accounts",
       breakdown: accounts.map((a) => [a.label, fmtUsd(a.equity)]),
     },
@@ -97,10 +84,8 @@ export function Overview({
       title: t.kpiNetPnl,
       value: fmtUsd(netPnl, true),
       deltaText: fmtUsd(uPnl, true),
-      deltaPositive: uPnl >= 0,
-      subtext: `rPnL ${fmtUsd(rPnl, true)}`,
-      color: "#086057",
-      icon: <TrendingUp className="size-4 text-[#C6FFFC]" strokeWidth={2.2} />,
+      deltaTone: uPnl >= 0 ? "positive" : "negative",
+      subtext: `· ${fmtUsd(rPnl, true)} ${t.kpiNetPnlSub}`,
       targetSection: "trades",
       breakdown: [
         ["Unrealized PnL", fmtUsd(uPnl, true)],
@@ -111,28 +96,24 @@ export function Overview({
       id: "exposure",
       title: t.kpiExposure,
       value: fmtUsd(totalNtl),
-      deltaText: `${positions.length} pos`,
-      deltaPositive: positions.length > 0 ? true : null,
-      subtext: `L ${fmtCompact(longNtl)} · S ${fmtCompact(shortNtl)}`,
-      color: "#07433F",
-      icon: <Layers className="size-4 text-[#C6FFFC]" strokeWidth={2.2} />,
+      deltaText: `${positions.length} ${t.kpiExposureSub}`,
+      deltaTone: "neutral",
+      subtext: `L ${fmtUsd(longNtl)} / S ${fmtUsd(shortNtl)}`,
       targetSection: "positions",
       breakdown: [
-        ["Long Notional", fmtUsd(longNtl)],
-        ["Short Notional", fmtUsd(shortNtl)],
+        ["Long notional", fmtUsd(longNtl)],
+        ["Short notional", fmtUsd(shortNtl)],
       ],
     },
     {
       id: "arb",
       title: t.kpiArbEdge,
       value: topArb ? `${topArb.priceSpreadBps.toFixed(1)} bps` : "0.0 bps",
-      deltaText: topArb ? `${topArb.fundingSpreadApr.toFixed(1)}% APR` : "0.0% APR",
-      deltaPositive: actionableCount > 0,
-      subtext: topArb ? `${topArb.symbol} · ${actionableCount} ${t.actionable}` : t.kpiArbEdgeSub,
-      color: "#021513",
-      icon: <ArrowLeftRight className="size-4 text-[#C6FFFC]" strokeWidth={2.2} />,
+      deltaText: topArb ? `${topArb.symbol}` : "—",
+      deltaTone: actionableCount > 0 ? "positive" : "neutral",
+      subtext: `${actionableCount} ${t.kpiArbEdgeSub}`,
       targetSection: "arbitrage",
-      breakdown: arbs.slice(0, 4).map((a) => [a.symbol, `${a.priceSpreadBps.toFixed(1)} bps (${a.fundingSpreadApr.toFixed(1)}% APR)`]),
+      breakdown: arbs.slice(0, 4).map((a) => [a.symbol, `${a.priceSpreadBps.toFixed(1)} bps`]),
     },
   ]
 
@@ -143,19 +124,19 @@ export function Overview({
   })
 
   return (
-    <section aria-labelledby="as-overview" className="flex flex-col gap-5 border-b border-(--as-line) bg-(--as-bg) px-4 py-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 max-md:basis-full">
-          <h1 id="as-overview" className="text-base leading-[1.4] font-semibold tracking-[-0.32px] text-(--as-ink)">
+    <section aria-labelledby="as-overview" className="flex flex-col gap-6 border-b border-(--as-line) bg-(--as-bg) px-6 py-6 max-md:px-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1 max-md:basis-full">
+          <h1 id="as-overview" className="text-xl leading-7 font-medium text-(--as-ink)">
             {t.overviewTitle}
           </h1>
-          <p className="text-sm leading-snug font-medium tracking-[-0.28px] text-(--as-muted)">
+          <p className="text-sm leading-5 font-normal text-(--as-muted)">
             {t.overviewSubtitle}
           </p>
         </div>
 
-        {/* Venue Health Badges */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Quiet Venue Health Pills (signature detail) */}
+        <div className="flex flex-wrap items-center gap-2">
           {data.venueHealth.map((vh) => {
             const active = selectedVenue === vh.venue
             return (
@@ -164,21 +145,21 @@ export function Overview({
                 type="button"
                 onClick={() => onSelectVenue(active ? "all" : vh.venue)}
                 className={cn(
-                  "inline-flex h-[30px] cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors",
+                  "inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-xs font-medium transition-colors duration-150",
                   "shadow-(--as-shadow-control)",
                   active
-                    ? "bg-(--as-blue) text-white"
+                    ? "bg-(--as-primary-bg) text-(--as-primary-fg)"
                     : "bg-(--as-surface) text-(--as-muted) hover:bg-(--as-sunken) hover:text-(--as-ink)"
                 )}
               >
                 <span
                   className={cn(
                     "size-1.5 rounded-full",
-                    vh.status === "live" ? "bg-[#34d399]" : vh.status === "degraded" ? "bg-[#f59e0b]" : "bg-[#fb7185]"
+                    vh.status === "live" ? "bg-(--as-green)" : vh.status === "degraded" ? "bg-[#d97706]" : "bg-(--as-red)"
                   )}
                 />
                 <span>{vh.label}</span>
-                <span className={cn("as-mono text-[11px]", active ? "text-[#C6FFFC]" : "text-(--as-subtle)")}>
+                <span className={cn("as-mono text-xs", active ? "opacity-80" : "text-(--as-subtle)")}>
                   {vh.latencyMs}ms
                 </span>
               </button>
@@ -190,23 +171,21 @@ export function Overview({
         </div>
       </div>
 
+      {/* Unslop Stat Cards: numbers, label, and reference change only — pure flat white/graphite */}
       <div
         className={cn(
-          "grid grid-cols-2 gap-3 xl:grid-cols-4",
-          "max-md:-mx-4 max-md:-my-1 max-md:flex max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:px-4 max-md:py-1",
+          "grid grid-cols-2 gap-4 xl:grid-cols-4",
+          "max-md:-mx-4 max-md:flex max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:px-4 max-md:py-1",
           "max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
         )}
       >
         {cards.map((card) => (
           <article
             key={card.id}
-            className="flex min-w-0 flex-col overflow-hidden rounded-2xl bg-(--as-surface) shadow-(--as-shadow-card) max-md:w-[min(80%,290px)] max-md:shrink-0 max-md:snap-start"
+            className="flex min-w-0 flex-col justify-between gap-4 rounded-xl bg-(--as-surface) p-5 shadow-(--as-shadow-card) max-md:w-[min(80%,280px)] max-md:shrink-0 max-md:snap-start"
           >
-            <header className="flex items-center gap-3 border-b border-(--as-line) bg-(--as-sunken) p-4">
-              <ColorChip color={card.color} className="size-[30px] rounded-lg">
-                {card.icon}
-              </ColorChip>
-              <h2 className="min-w-0 flex-1 truncate text-sm leading-none font-semibold tracking-[-0.28px] text-(--as-ink)">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="truncate text-sm leading-5 font-normal text-(--as-muted)">
                 {card.title}
               </h2>
               <DropdownMenu>
@@ -216,21 +195,22 @@ export function Overview({
                       type="button"
                       aria-label={`${card.title} options`}
                       className={cn(
-                        "-m-1.5 flex size-[26px] cursor-pointer max-md:-m-[13px] max-md:size-10 items-center justify-center rounded-md text-(--as-muted) outline-none",
-                        "transition-[background-color] duration-[120ms] ease-out-strong",
-                        "[@media(hover:hover)]:hover:bg-(--as-nav-hover) data-popup-open:bg-(--as-nav-hover)",
-                        "focus-visible:outline-2 focus-visible:outline-[rgba(12,128,118,0.5)]"
+                        "-m-1 flex size-7 cursor-pointer items-center justify-center rounded-lg text-(--as-subtle) outline-none",
+                        "transition-colors duration-150 [@media(hover:hover)]:hover:bg-(--as-sunken) [@media(hover:hover)]:hover:text-(--as-ink)",
+                        "focus-visible:outline-2 focus-visible:outline-(--as-accent-fg)"
                       )}
                     />
                   }
                 >
-                  <MoreHorizontal className="size-4" />
+                  <MoreHorizontal className="size-4" strokeWidth={1.5} />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" sideOffset={6} className={cn(popupClass, "w-60")}>
                   <DropdownMenuGroup>
-                    <DropdownMenuLabel className="px-2 py-1.5 text-xs text-(--as-subtle)">{t.compareWith}</DropdownMenuLabel>
+                    <DropdownMenuLabel className="px-2.5 py-1.5 text-xs font-normal text-(--as-subtle)">
+                      {t.compareWith}
+                    </DropdownMenuLabel>
                     {card.breakdown.map(([k, v]) => (
-                      <div key={k} className="flex items-center justify-between gap-2 px-2 py-1 text-xs">
+                      <div key={k} className="flex items-center justify-between gap-2 px-2.5 py-1 text-xs">
                         <span className="truncate text-(--as-muted)">{k}</span>
                         <span className="as-mono shrink-0 font-medium text-(--as-ink)">{v}</span>
                       </div>
@@ -251,30 +231,31 @@ export function Overview({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-            </header>
-            <div className="as-geist flex flex-col justify-center gap-2 overflow-hidden p-4 whitespace-nowrap">
+            </div>
+
+            <div className="flex flex-col gap-2">
               <p
                 className={cn(
-                  "truncate text-2xl leading-[1.24] font-semibold tracking-[-0.48px]",
+                  "as-geist tabular truncate text-[28px] leading-none font-medium tracking-[-0.02em]",
                   card.id === "pnl" ? (netPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)") : "text-(--as-ink)"
                 )}
               >
                 {card.value}
               </p>
-              <p className="flex items-center gap-1.5 text-xs sm:text-sm leading-[1.24] tracking-[-0.24px]">
+              <p className="flex items-center gap-1.5 truncate text-xs leading-4">
                 <span
                   className={cn(
-                    "font-semibold",
-                    card.deltaPositive === true
+                    "tabular font-medium",
+                    card.deltaTone === "positive"
                       ? "text-(--as-green)"
-                      : card.deltaPositive === false
+                      : card.deltaTone === "negative"
                         ? "text-(--as-red)"
-                        : "text-(--as-accent-fg)"
+                        : "text-(--as-ink)"
                   )}
                 >
                   {card.deltaText}
                 </span>
-                <span className="truncate font-normal text-(--as-muted)">{card.subtext}</span>
+                <span className="truncate text-(--as-subtle)">{card.subtext}</span>
               </p>
             </div>
           </article>

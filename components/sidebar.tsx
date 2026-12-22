@@ -27,11 +27,11 @@ import {
 import { MONITORED_ACCOUNTS, PINNED_STRATEGIES, VENUE_META } from "@/lib/venues"
 import type { VenueHealth, VenueId } from "@/lib/types"
 import { useLocale } from "./providers"
-import { FigmaImg, popupClass } from "./primitives"
+import { popupClass } from "./primitives"
 
-const MOVE = "duration-(--duration-slow) ease-out-strong group-data-instant/sb:transition-none"
+const MOVE = "duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-data-instant/sb:transition-none"
 const FADE =
-  "transition-opacity duration-(--duration-fast) ease-out-strong group-data-collapsed/sb:opacity-0 group-data-instant/sb:transition-none"
+  "transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-data-collapsed/sb:opacity-0 group-data-instant/sb:transition-none"
 
 export type NavSection = "overview" | "positions" | "arbitrage" | "trades" | "accounts"
 
@@ -50,6 +50,23 @@ type SidebarProps = {
   onQuery: (q: string) => void
   venueHealth: VenueHealth[]
   totalEquity: number
+}
+
+export function BrandMark({ className }: { className?: string }) {
+  return (
+    <svg
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden
+      className={cn("shrink-0", className)}
+    >
+      <rect x="2" y="2" width="20" height="20" rx="6" stroke="currentColor" strokeWidth="1.5" className="text-(--as-line)" />
+      <path d="M7 15.5L10.5 11.5L13.5 13.5L17 8.5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="text-(--as-accent-fg)" />
+      <circle cx="17" cy="8.5" r="1.5" fill="currentColor" className="text-(--as-accent-fg)" />
+    </svg>
+  )
 }
 
 export function Sidebar({
@@ -81,11 +98,11 @@ export function Sidebar({
   }
 
   const navItems: { id: NavSection; label: string; icon: ReactNode }[] = [
-    { id: "overview", label: t.navOverview, icon: <LayoutDashboard className="size-3.5 shrink-0" strokeWidth={1.9} /> },
-    { id: "positions", label: t.navPositions, icon: <Layers className="size-3.5 shrink-0" strokeWidth={1.9} /> },
-    { id: "arbitrage", label: t.navArbitrage, icon: <ArrowLeftRight className="size-3.5 shrink-0" strokeWidth={1.9} /> },
-    { id: "trades", label: t.navHistory, icon: <History className="size-3.5 shrink-0" strokeWidth={1.9} /> },
-    { id: "accounts", label: t.navAccounts, icon: <Wallet className="size-3.5 shrink-0" strokeWidth={1.9} /> },
+    { id: "overview", label: t.navOverview, icon: <LayoutDashboard className="size-4 shrink-0" strokeWidth={1.5} /> },
+    { id: "positions", label: t.navPositions, icon: <Layers className="size-4 shrink-0" strokeWidth={1.5} /> },
+    { id: "arbitrage", label: t.navArbitrage, icon: <ArrowLeftRight className="size-4 shrink-0" strokeWidth={1.5} /> },
+    { id: "trades", label: t.navHistory, icon: <History className="size-4 shrink-0" strokeWidth={1.5} /> },
+    { id: "accounts", label: t.navAccounts, icon: <Wallet className="size-4 shrink-0" strokeWidth={1.5} /> },
   ]
 
   const venues: VenueId[] = ["lighter-core", "lighter-rh", "txflow", "arcus"]
@@ -103,25 +120,19 @@ export function Sidebar({
         "group/sb flex h-full shrink-0 flex-col overflow-hidden border-r border-(--as-line) bg-(--as-surface)",
         "w-(--as-sidebar) data-collapsed:w-(--as-sidebar-rail)",
         "fixed inset-y-0 left-0 z-50 -translate-x-full data-mobile-open:translate-x-0",
-        "data-mobile-open:shadow-[16px_0_48px_-8px_rgba(2,21,19,0.35)]",
-        "transition-[translate,box-shadow] duration-300 ease-drawer",
-        "lg:relative lg:z-20 lg:translate-x-0 lg:shadow-none lg:transition-[width] lg:duration-(--duration-slow) lg:ease-out-strong",
+        "data-mobile-open:shadow-[16px_0_48px_-8px_rgba(0,0,0,0.18)]",
+        "transition-[translate,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
+        "lg:relative lg:z-20 lg:translate-x-0 lg:shadow-none lg:transition-[width] lg:duration-200 lg:ease-[cubic-bezier(0.22,1,0.36,1)]",
         "data-instant:transition-none lg:data-instant:transition-none"
       )}
     >
-      {/* Brand */}
-      <div className="flex h-[63px] w-(--as-sidebar) shrink-0 items-center border-b border-(--as-line) p-4">
+      {/* Brand row: 64px height */}
+      <div className="flex h-16 w-(--as-sidebar) shrink-0 items-center border-b border-(--as-line) px-4">
         <div className="flex items-center gap-2.5">
-          <FigmaImg
-            name="logo.svg"
-            width={30}
-            height={22}
-            alt={t.brand}
-            className={cn("transition-transform group-data-collapsed/sb:-translate-x-[4px]", MOVE)}
-          />
+          <BrandMark className={cn("transition-transform group-data-collapsed/sb:-translate-x-0.5", MOVE)} />
           <div className={cn("flex flex-col leading-none", FADE)}>
-            <span className="text-sm font-semibold tracking-[-0.28px] text-(--as-ink)">{t.brand}</span>
-            <span className="mt-1 text-[11px] font-medium text-(--as-subtle)">{t.brandSub}</span>
+            <span className="text-base font-medium text-(--as-ink)">{t.brand}</span>
+            <span className="mt-1 text-xs font-normal text-(--as-subtle)">{t.brandSub}</span>
           </div>
         </div>
       </div>
@@ -129,8 +140,8 @@ export function Sidebar({
       {/* Sidebar toggle */}
       <div
         className={cn(
-          "absolute top-0 left-0 z-20 translate-x-[214px] translate-y-4",
-          "group-data-collapsed/sb:translate-x-3 group-data-collapsed/sb:translate-y-[75px]",
+          "absolute top-0 left-0 z-20 translate-x-[208px] translate-y-4",
+          "group-data-collapsed/sb:translate-x-3 group-data-collapsed/sb:translate-y-20",
           "transition-transform",
           MOVE
         )}
@@ -145,15 +156,15 @@ export function Sidebar({
                 aria-label={!isDesktop ? t.closeMenu : collapsed ? t.expandSidebar : t.collapseSidebar}
                 aria-expanded={isDesktop ? !collapsed : undefined}
                 className={cn(
-                  "relative after:absolute after:-inset-[5px] lg:after:hidden",
-                  "flex size-[30px] cursor-pointer items-center justify-center rounded-lg bg-(--as-surface) text-(--as-muted) shadow-(--as-shadow-control) outline-none",
-                  "transition-[background-color,color] duration-[120ms] ease-out-strong",
-                  "[@media(hover:hover)]:hover:bg-(--as-sunken) [@media(hover:hover)]:hover:text-(--as-ink) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgba(12,128,118,0.5)]"
+                  "relative after:absolute after:-inset-1 lg:after:hidden",
+                  "flex size-8 cursor-pointer items-center justify-center rounded-lg bg-(--as-surface) text-(--as-muted) shadow-(--as-shadow-control) outline-none",
+                  "transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  "[@media(hover:hover)]:hover:bg-(--as-sunken) [@media(hover:hover)]:hover:text-(--as-ink) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
                 )}
               />
             }
           >
-            <PanelLeft className={cn("size-3.5 transition-transform", MOVE, collapsed && "-scale-x-100")} strokeWidth={1.9} />
+            <PanelLeft className={cn("size-4 transition-transform", MOVE, collapsed && "-scale-x-100")} strokeWidth={1.5} />
           </TooltipTrigger>
           <TooltipContent side="right" sideOffset={8} className="as-popup">
             {!isDesktop ? t.closeMenu : collapsed ? t.expandSidebar : t.collapseSidebar} · ⌘B
@@ -162,7 +173,7 @@ export function Sidebar({
       </div>
 
       <nav aria-label="Main" className="flex min-h-0 w-(--as-sidebar) flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-width:none]">
-        <Section label={t.mainMenu} toggleSlot>
+        <Section label={t.mainMenu} toggleSlot first>
           {navItems.map((item) => (
             <NavRow
               key={item.id}
@@ -182,12 +193,12 @@ export function Sidebar({
             const isSelected = selectedVenue === vId
             const dotColor =
               h?.status === "live"
-                ? "#34d399"
+                ? "var(--as-green)"
                 : h?.status === "degraded"
-                  ? "#f59e0b"
+                  ? "#d97706"
                   : h?.status === "error"
-                    ? "#fb7185"
-                    : meta.color
+                    ? "var(--as-red)"
+                    : "var(--as-subtle)"
             return (
               <NavRow
                 key={vId}
@@ -196,17 +207,14 @@ export function Sidebar({
                 selected={isSelected}
                 trailing={
                   h ? (
-                    <span className={cn("text-[11px] font-medium tabular-nums text-(--as-subtle)", FADE)}>
+                    <span className={cn("as-mono text-xs text-(--as-subtle)", FADE)}>
                       {h.latencyMs}ms
                     </span>
                   ) : null
                 }
                 icon={
-                  <span
-                    className="flex size-4 shrink-0 items-center justify-center rounded-full"
-                    style={{ background: `${meta.color}26`, border: `1px solid ${meta.color}66` }}
-                  >
-                    <span className="size-1.5 rounded-full" style={{ background: dotColor }} />
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    <span className="size-2 rounded-full" style={{ background: dotColor }} />
                   </span>
                 }
                 onClick={pick(() => onSelectVenue(isSelected ? "all" : vId))}
@@ -223,14 +231,8 @@ export function Sidebar({
                 key={acc.id}
                 collapsed={collapsed}
                 label={acc.label}
-                compact
                 selected={selected}
-                icon={
-                  <span
-                    className="size-3.5 shrink-0 rounded-full border border-white/25"
-                    style={{ background: acc.color }}
-                  />
-                }
+                icon={<Wallet className="size-4 shrink-0" strokeWidth={1.5} />}
                 onClick={pick(() => onQuery(selected ? "" : acc.address))}
               />
             )
@@ -246,7 +248,7 @@ export function Sidebar({
                 collapsed={collapsed}
                 label={p.name}
                 selected={selected}
-                icon={<Pin className="size-3.5 shrink-0 text-(--as-accent-fg)" strokeWidth={1.9} />}
+                icon={<Pin className="size-4 shrink-0" strokeWidth={1.5} />}
                 onClick={pick(() => onQuery(selected ? "" : p.query))}
               />
             )
@@ -254,10 +256,10 @@ export function Sidebar({
         </Section>
       </nav>
 
-      {/* Bottom Desk Summary Card */}
+      {/* Bottom Desk Summary */}
       <div
         className={cn(
-          "w-(--as-sidebar) shrink-0 border-t border-(--as-line) p-4 transition-[padding] group-data-collapsed/sb:px-[9px]",
+          "w-(--as-sidebar) shrink-0 border-t border-(--as-line) p-4 transition-[padding] group-data-collapsed/sb:px-3",
           MOVE
         )}
       >
@@ -271,12 +273,11 @@ export function Sidebar({
                       type="button"
                       aria-label="Desk status"
                       className={cn(
-                        "flex w-full cursor-pointer items-center gap-1 rounded-lg bg-(--as-surface) p-2 text-left shadow-(--as-shadow-control) outline-none",
-                        "transition-[background-color,box-shadow,padding]",
-                        MOVE,
+                        "flex w-full cursor-pointer items-center gap-2 rounded-lg bg-(--as-surface) p-2 text-left shadow-(--as-shadow-control) outline-none",
+                        "transition-[background-color,padding] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
                         "[@media(hover:hover)]:hover:bg-(--as-sunken) data-popup-open:bg-(--as-sunken)",
                         "group-data-collapsed/sb:p-0 group-data-collapsed/sb:shadow-none group-data-collapsed/sb:hover:bg-transparent",
-                        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgba(12,128,118,0.5)]"
+                        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
                       )}
                     />
                   }
@@ -284,42 +285,40 @@ export function Sidebar({
               }
             >
               <span className="flex min-w-0 flex-1 items-center gap-2.5">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-(--as-avatar-bg) text-xs leading-none font-semibold text-(--as-accent-fg) shadow-(--as-shadow-control)">
-                  <Activity className="size-4" strokeWidth={2} />
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-(--as-sunken) text-(--as-muted)">
+                  <Activity className="size-4" strokeWidth={1.5} />
                 </span>
-                <span className={cn("flex min-w-0 flex-col justify-center gap-[5px] leading-none font-medium whitespace-nowrap", FADE)}>
-                  <span className="text-sm tracking-[-0.21px] text-(--as-ink)">
+                <span className={cn("flex min-w-0 flex-col justify-center gap-1 leading-none whitespace-nowrap", FADE)}>
+                  <span className="text-sm font-medium text-(--as-ink)">
                     {liveCount}/{venues.length} {t.live}
                   </span>
-                  <span className="as-mono text-xs tracking-[-0.12px] text-(--as-subtle)">
+                  <span className="as-mono text-xs text-(--as-subtle)">
                     ${totalEquity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </span>
               </span>
-              <ChevronsUpDown className={cn("size-3.5 shrink-0 text-(--as-subtle)", FADE)} />
+              <ChevronsUpDown className={cn("size-4 shrink-0 text-(--as-subtle)", FADE)} strokeWidth={1.5} />
             </TooltipTrigger>
             <TooltipContent side="right" sideOffset={10} className="as-popup">
               {liveCount}/{venues.length} {t.live} · ${totalEquity.toFixed(2)}
             </TooltipContent>
           </Tooltip>
-          <DropdownMenuContent side="top" align="start" sideOffset={8} className={cn(popupClass, "w-[232px]")}>
+          <DropdownMenuContent side="top" align="start" sideOffset={8} className={cn(popupClass, "w-56")}>
             <DropdownMenuGroup>
-              <DropdownMenuLabel className="px-2 py-1.5 text-xs text-(--as-subtle)">{t.venuesSection}</DropdownMenuLabel>
+              <DropdownMenuLabel className="px-2.5 py-1.5 text-xs font-normal text-(--as-subtle)">{t.venuesSection}</DropdownMenuLabel>
               {venues.map((vId) => {
                 const meta = VENUE_META[vId]
                 const h = healthMap.get(vId)
                 return (
                   <DropdownMenuItem
                     key={vId}
-                    className={cn(
-                      "cursor-pointer justify-between rounded-md px-2 py-1.5 text-sm font-medium text-(--as-muted) focus:bg-(--as-sunken) focus:text-(--as-ink)"
-                    )}
+                    className="cursor-pointer justify-between rounded-lg px-2.5 py-2 text-sm text-(--as-muted) focus:bg-(--as-sunken) focus:text-(--as-ink)"
                     onClick={() => onSelectVenue(vId)}
                   >
                     <span>{meta.label}</span>
                     <span className="flex items-center gap-1 text-xs text-(--as-subtle)">
                       {h?.status ?? "…"}
-                      <ChevronRight className="size-3" />
+                      <ChevronRight className="size-3.5" strokeWidth={1.5} />
                     </span>
                   </DropdownMenuItem>
                 )
@@ -327,7 +326,7 @@ export function Sidebar({
             </DropdownMenuGroup>
             <DropdownMenuSeparator className="bg-(--as-line)" />
             <DropdownMenuItem
-              className="cursor-pointer rounded-md px-2 py-1.5 text-sm font-medium text-(--as-accent-fg) focus:bg-(--as-sunken)"
+              className="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-medium text-(--as-accent-fg) focus:bg-(--as-sunken)"
               onClick={() => {
                 onSelectVenue("all")
                 onQuery("")
@@ -347,14 +346,16 @@ function Section({
   children,
   grow,
   toggleSlot,
+  first,
 }: {
   label: string
   children: ReactNode
   grow?: boolean
   toggleSlot?: boolean
+  first?: boolean
 }) {
   return (
-    <div className={cn("flex flex-col border-b border-(--as-line) p-3", grow && "flex-1 border-b-0")}>
+    <div className={cn("flex flex-col border-b border-(--as-line) px-3 pb-3", first ? "pt-3" : "pt-5", grow && "flex-1 border-b-0")}>
       <div
         className={cn(
           "grid grid-rows-[1fr] transition-[grid-template-rows,opacity] group-data-collapsed/sb:grid-rows-[0fr] group-data-collapsed/sb:opacity-0",
@@ -362,7 +363,7 @@ function Section({
         )}
       >
         <div className="min-h-0 overflow-hidden">
-          <p className="p-2 text-xs leading-none font-medium tracking-[-0.24px] whitespace-nowrap text-(--as-subtle)">{label}</p>
+          <p className="px-2 pb-2 text-xs leading-4 font-normal whitespace-nowrap text-(--as-subtle)">{label}</p>
         </div>
       </div>
       {toggleSlot && (
@@ -371,11 +372,11 @@ function Section({
           className={cn("grid grid-rows-[0fr] transition-[grid-template-rows] group-data-collapsed/sb:grid-rows-[1fr]", MOVE)}
         >
           <div className="min-h-0 overflow-hidden">
-            <div className="h-[38px]" />
+            <div className="h-10" />
           </div>
         </div>
       )}
-      <ul className="flex flex-col gap-0.5">{children}</ul>
+      <ul className="flex flex-col gap-1">{children}</ul>
     </div>
   )
 }
@@ -386,7 +387,6 @@ function NavRow({
   trailing,
   active,
   selected,
-  compact,
   collapsed,
   onClick,
 }: {
@@ -395,7 +395,6 @@ function NavRow({
   trailing?: ReactNode
   active?: boolean
   selected?: boolean
-  compact?: boolean
   collapsed: boolean
   onClick: () => void
 }) {
@@ -411,24 +410,23 @@ function NavRow({
               aria-pressed={selected ?? undefined}
               aria-label={collapsed ? label : undefined}
               className={cn(
-                "flex cursor-pointer items-center text-left text-sm leading-none tracking-[-0.28px] whitespace-nowrap outline-none",
-                "[transition:background-color_120ms_var(--ease-out),color_120ms_var(--ease-out),width_var(--duration-slow)_var(--ease-out)]",
-                "group-data-instant/sb:[transition-property:background-color,color]",
-                "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgba(12,128,118,0.5)]",
+                "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-sm leading-none whitespace-nowrap outline-none",
+                "transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                "group-data-collapsed/sb:w-8 group-data-collapsed/sb:px-2",
+                "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--as-accent-fg)",
                 active
-                  ? "-mx-3 w-(--as-sidebar) gap-2 bg-(--as-nav-active) px-5 py-2.5 font-semibold max-lg:py-[13px] text-(--as-ink) [&>svg]:text-(--as-accent-fg)"
+                  ? "bg-(--as-nav-active) font-medium text-(--as-ink) [&>svg]:text-(--as-accent-fg)"
                   : cn(
-                      "w-full rounded-lg font-medium text-(--as-muted) group-data-collapsed/sb:w-[30px]",
-                      compact ? "gap-2 px-[7px] py-[8px] max-lg:py-2.5" : "gap-2 px-2 py-2.5 max-lg:py-[13px]",
+                      "font-normal text-(--as-muted) [&>svg]:text-(--as-subtle)",
                       "[@media(hover:hover)]:hover:bg-(--as-nav-hover) [@media(hover:hover)]:hover:text-(--as-ink)",
-                      selected && "bg-(--as-nav-active) text-(--as-ink) [@media(hover:hover)]:hover:bg-(--as-nav-active)"
+                      selected && "bg-(--as-nav-active) font-medium text-(--as-ink)"
                     )
               )}
             />
           }
         >
           {icon}
-          <span className={cn("min-w-0 flex-1 truncate px-[1px]", FADE)}>{label}</span>
+          <span className={cn("min-w-0 flex-1 truncate", FADE)}>{label}</span>
           {trailing}
         </TooltipTrigger>
         <TooltipContent side="right" sideOffset={10} className="as-popup">

@@ -1,6 +1,6 @@
 # Trading Arb Dashboard
 
-Multi-venue trading positions, PnL analytics, and cross-venue arbitrage monitor adapted from [Assetora](https://github.com/kargulstudio/assetora).
+Multi-venue trading positions, PnL analytics, 90-day trade history, and cross-venue arbitrage monitor adapted from [Assetora](https://github.com/kargulstudio/assetora) and refined with [unslop](https://github.com/heydamir/unslop) (CC BY 4.0, @heydamir).
 
 ## Live Data Sources
 
@@ -19,25 +19,13 @@ Aggregated server-side via [`/api/dashboard`](app/api/dashboard/route.ts):
 
 ## Features
 
-- **Real-time Portfolio Overview**: Total Equity, Net PnL (uPnL + rPnL), Active Exposure (Long/Short notional), and Top Arbitrage Spread with per-venue health & latency badges.
-- **Dynamic PnL & Equity Curve**: Interactive SVG chart supporting `Cumulative PnL`, `Equity Curve`, and `Daily PnL` across `24H`, `7D`, `30D`, and `90D` with period comparison toggle and hover/touch/keyboard crosshair.
-- **Multi-Tab Desk Monitor**:
-  - **Open Positions**: Side, size, notional, entry vs. mark price, liquidation price, margin mode, and unrealized PnL.
-  - **Arbitrage Scanner**: Cross-venue mark price spread (bps / %), funding rate spread APR, estimated net edge, and actionable signals.
-  - **Trade History**: Recent fills across all venues with maker/taker role and realized PnL.
-  - **Wallets & Margin**: Account-level equity, available collateral, and margin utilization.
-- **Bilingual & Dual Theme**: Instant **English / Bahasa Indonesia** (`EN` / `ID`) toggle and **Light / Dark Mode** using custom teal & mint palette (`#021513`, `#07433F`, `#086057`, `#0C8076`, `#C6FFFC`).
-- **CSV Export & Shortcuts**: Export active tab rows to CSV, search with `/`, toggle sidebar with `⌘B`.
-
-## Run Locally
-
-```bash
-pnpm install
-pnpm dev
-```
+- **Minimalist White-First Light Mode & Matte Graphite Dark Mode**: Clean `#FFFFFF` dominant surfaces in Light Mode with quiet neutral hairlines and surgical `#0C8076` teal chart accent.
+- **90-Day Paginated Trade History**: Fetches up to 90 days of fills across Lighter Core, Lighter RH, TxFlow, and Arcus with `7D` / `30D` / `90D` window filters, incremental pagination, and full CSV export.
+- **Dynamic PnL & Equity Curve**: Interactive SVG chart supporting `Cumulative PnL`, `Equity Curve`, and `Daily PnL` across `24H`, `7D`, `30D`, and `90D`.
+- **Cross-Venue Arbitrage Scanner**: Compares live mark prices and funding APR across venues with ticker-collision filtering.
+- **Bilingual EN / ID**: Instant English and Bahasa Indonesia toggle.
 
 ## Deploy to Vercel
 
-1. Push this repository to GitHub.
-2. Import the repository in [Vercel](https://vercel.com/new).
-3. Framework preset **Next.js** and package manager **pnpm** are auto-detected — no extra environment variables required.
+1. Import `dpk-jr/trading-arb-dashboard` in [Vercel](https://vercel.com/new).
+2. Framework preset **Next.js** and package manager **pnpm** are auto-detected — no environment variables required.

@@ -9,9 +9,10 @@ import { cn } from "@/lib/utils"
 import type { DashboardAlert } from "@/lib/types"
 import { useLocale } from "./providers"
 import { AdaptivePopover } from "./sheet"
-import { FigmaImg, VRule, controlClass } from "./primitives"
+import { VRule, controlClass } from "./primitives"
+import { BrandMark } from "./sidebar"
 
-const iconButtonClass = cn(controlClass, "size-[30px] justify-center px-0 max-md:size-10")
+const iconButtonClass = cn(controlClass, "size-8 justify-center px-0 max-md:size-10")
 const subscribeNoop = () => () => {}
 
 export function TopBar({
@@ -64,15 +65,15 @@ export function TopBar({
     setMobileSearch(false)
   }
 
-  const isDark = mounted ? resolvedTheme === "dark" : true
+  const isDark = mounted ? resolvedTheme === "dark" : false
 
   return (
-    <header className="relative flex h-[63px] shrink-0 items-center justify-between gap-3 border-b border-(--as-line) bg-(--as-surface) px-4 max-md:gap-2">
-      <div className="flex min-w-0 items-center gap-2">
+    <header className="relative flex h-16 shrink-0 items-center justify-between gap-4 border-b border-(--as-line) bg-(--as-surface) px-6 max-md:gap-2 max-md:px-4">
+      <div className="flex min-w-0 items-center gap-3">
         <button type="button" aria-label="Open menu" onClick={onOpenMenu} className={cn(iconButtonClass, "lg:hidden")}>
-          <Menu className="size-4" strokeWidth={1.9} />
+          <Menu className="size-4" strokeWidth={1.5} />
         </button>
-        <FigmaImg name="logo.svg" width={30} height={22} alt={t.brand} className="mx-1 lg:hidden" />
+        <BrandMark className="lg:hidden" />
 
         <div
           className={cn(
@@ -83,12 +84,12 @@ export function TopBar({
           <label
             className={cn(
               controlClass,
-              "w-[260px] xl:w-[300px] min-w-0 cursor-text max-md:h-10 max-md:flex-1",
-              "focus-within:shadow-[0px_1px_2px_0px_rgba(2,21,19,0.12),0px_0px_0px_1px_var(--as-blue),0px_0px_0px_4px_rgba(12,128,118,0.16)]"
+              "w-64 xl:w-72 min-w-0 cursor-text max-md:h-10 max-md:flex-1",
+              "focus-within:shadow-[0_0_0_2px_var(--as-accent-fg)]"
             )}
           >
-            <Search className="size-3.5 shrink-0 text-(--as-subtle)" strokeWidth={2} />
-            <span className="flex min-w-0 flex-1 items-center px-[2px]">
+            <Search className="size-4 shrink-0 text-(--as-subtle)" strokeWidth={1.5} />
+            <span className="flex min-w-0 flex-1 items-center">
               <input
                 ref={inputRef}
                 type="search"
@@ -103,10 +104,10 @@ export function TopBar({
                 }}
                 placeholder={t.searchPlaceholder}
                 aria-label={t.searchLabel}
-                className="w-full min-w-0 bg-transparent text-sm leading-none font-medium tracking-[-0.28px] text-(--as-ink) outline-none placeholder:text-(--as-placeholder) max-md:text-base [&::-webkit-search-cancel-button]:hidden"
+                className="w-full min-w-0 bg-transparent text-sm leading-none font-normal text-(--as-ink) outline-none placeholder:text-(--as-placeholder) max-md:text-base [&::-webkit-search-cancel-button]:hidden"
               />
             </span>
-            {query && (
+            {query ? (
               <button
                 type="button"
                 onClick={() => {
@@ -117,19 +118,23 @@ export function TopBar({
               >
                 {t.clear}
               </button>
+            ) : (
+              <kbd className="hidden rounded bg-(--as-sunken) px-1.5 py-0.5 text-[11px] leading-none text-(--as-subtle) shadow-(--as-shadow-control) md:inline">
+                /
+              </kbd>
             )}
           </label>
           <button
             type="button"
             onClick={closeSearch}
-            className="h-10 shrink-0 cursor-pointer px-1 text-sm font-medium text-(--as-accent-fg) md:hidden"
+            className="h-10 shrink-0 cursor-pointer px-2 text-sm font-medium text-(--as-accent-fg) md:hidden"
           >
             {t.cancel}
           </button>
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           aria-label={t.searchLabel}
@@ -140,7 +145,7 @@ export function TopBar({
           }}
           className={cn(iconButtonClass, "relative md:hidden")}
         >
-          <Search className="size-4" strokeWidth={1.9} />
+          <Search className="size-4" strokeWidth={1.5} />
           {query && <span aria-hidden className="absolute top-2 right-2 size-1.5 rounded-full bg-(--as-blue)" />}
         </button>
 
@@ -148,7 +153,7 @@ export function TopBar({
         <div
           role="group"
           aria-label="Language"
-          className="inline-flex h-[30px] items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-10"
+          className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-10"
         >
           {(["en", "id"] as const).map((lang) => (
             <button
@@ -156,10 +161,10 @@ export function TopBar({
               type="button"
               onClick={() => setLocale(lang)}
               className={cn(
-                "cursor-pointer rounded-md px-2 py-1 text-xs font-semibold uppercase transition-colors",
+                "cursor-pointer rounded-md px-2 py-1 text-xs font-medium uppercase transition-colors",
                 locale === lang
-                  ? "bg-(--as-blue) text-white shadow-xs"
-                  : "text-(--as-muted) hover:text-(--as-ink)"
+                  ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
+                  : "text-(--as-subtle) hover:text-(--as-ink)"
               )}
             >
               {lang}
@@ -175,7 +180,7 @@ export function TopBar({
           title={isDark ? t.themeLight : t.themeDark}
           className={iconButtonClass}
         >
-          {isDark ? <Sun className="size-3.5 text-(--as-mint)" strokeWidth={2} /> : <Moon className="size-3.5" strokeWidth={2} />}
+          {isDark ? <Sun className="size-4" strokeWidth={1.5} /> : <Moon className="size-4" strokeWidth={1.5} />}
         </button>
 
         {/* Live Sync */}
@@ -186,24 +191,24 @@ export function TopBar({
           aria-label={t.refresh}
           className={cn(controlClass, "max-sm:w-10 max-sm:px-0 max-sm:justify-center")}
         >
-          <RefreshCw className={cn("size-3.5", refreshing && "animate-spin text-(--as-accent-fg)")} strokeWidth={2} />
+          <RefreshCw className={cn("size-4", refreshing && "animate-spin text-(--as-accent-fg)")} strokeWidth={1.5} />
           <span className="max-sm:sr-only">{refreshing ? t.syncing : t.refresh}</span>
         </button>
 
-        {/* Export CSV */}
+        {/* Primary Export Button */}
         <button
           type="button"
           onClick={onExport}
           aria-label={t.exportCsv}
           className={cn(
-            "as-chip flex h-[30px] [--as-chip-color:#07433F] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-sm leading-none font-medium tracking-[-0.28px] text-[#C6FFFC] outline-none",
-            "transition-[background-color] duration-[120ms] ease-out-strong",
-            "[@media(hover:hover)]:hover:[--as-chip-color:#086057] active:[--as-chip-color:#021513]",
-            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgba(12,128,118,0.5)]",
+            "flex h-8 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--as-primary-bg) px-3 text-sm leading-none font-medium text-(--as-primary-fg) outline-none",
+            "transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]",
+            "[@media(hover:hover)]:hover:bg-(--as-primary-bg-hover)",
+            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)",
             "max-md:h-10 max-sm:w-10 max-sm:px-0"
           )}
         >
-          <Download className="size-3.5" strokeWidth={2} />
+          <Download className="size-4" strokeWidth={1.5} />
           <span className="max-sm:sr-only">{t.exportCsv}</span>
         </button>
 
@@ -216,7 +221,7 @@ export function TopBar({
           className="w-64 gap-0 p-1.5"
           trigger={
             <button type="button" aria-label={t.help} className={iconButtonClass}>
-              <HelpCircle className="size-4" strokeWidth={1.85} />
+              <HelpCircle className="size-4" strokeWidth={1.5} />
             </button>
           }
         >
@@ -224,15 +229,15 @@ export function TopBar({
             <>
               {!phone && (
                 <>
-                  <p className="px-2 pt-1.5 pb-1 text-xs font-medium text-(--as-subtle)">{t.keyboardShortcuts}</p>
+                  <p className="px-2.5 pt-1.5 pb-1 text-xs font-normal text-(--as-subtle)">{t.keyboardShortcuts}</p>
                   {[
                     [t.shortcutSearch, "/"],
                     [t.shortcutSidebar, "⌘ B"],
                     [t.shortcutClear, "Esc"],
                   ].map(([label, key]) => (
-                    <div key={label} className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm font-medium text-(--as-muted)">
+                    <div key={label} className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm text-(--as-muted)">
                       {label}
-                      <kbd className="rounded-[5px] bg-(--as-sunken) px-1.5 py-0.5 font-sans text-xs text-(--as-ink) shadow-(--as-shadow-control)">
+                      <kbd className="rounded bg-(--as-sunken) px-1.5 py-0.5 font-sans text-xs text-(--as-ink) shadow-(--as-shadow-control)">
                         {key}
                       </kbd>
                     </div>
@@ -243,10 +248,10 @@ export function TopBar({
               <button
                 type="button"
                 onClick={onToggleAutoRefresh}
-                className="flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-2 text-left text-sm font-medium text-(--as-muted) hover:bg-(--as-sunken) hover:text-(--as-ink)"
+                className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm text-(--as-muted) hover:bg-(--as-sunken) hover:text-(--as-ink)"
               >
                 <span>{t.autoRefresh}</span>
-                <span className={cn("text-xs font-semibold", autoRefresh ? "text-(--as-green)" : "text-(--as-subtle)")}>
+                <span className={cn("as-mono text-xs font-medium", autoRefresh ? "text-(--as-accent-fg)" : "text-(--as-subtle)")}>
                   {autoRefresh ? "ON" : "OFF"}
                 </span>
               </button>
@@ -287,7 +292,7 @@ function Notifications({ alerts }: { alerts: DashboardAlert[] }) {
       action={markAll}
       trigger={
         <button type="button" aria-label={t.notifications} className={cn(iconButtonClass, "relative")}>
-          <Bell className="size-4" strokeWidth={1.85} />
+          <Bell className="size-4" strokeWidth={1.5} />
           {unreadCount > 0 && <span aria-hidden className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-(--as-blue)" />}
         </button>
       }
@@ -295,26 +300,26 @@ function Notifications({ alerts }: { alerts: DashboardAlert[] }) {
       {(phone) => (
         <>
           {!phone && (
-            <div className="flex items-center justify-between px-2 pt-1.5 pb-1">
-              <p className="text-xs font-medium text-(--as-subtle)">{t.notifications}</p>
+            <div className="flex items-center justify-between px-2.5 pt-1.5 pb-1">
+              <p className="text-xs font-normal text-(--as-subtle)">{t.notifications}</p>
               {markAll}
             </div>
           )}
           {alerts.length === 0 ? (
-            <p className="px-2 py-4 text-center text-xs text-(--as-muted)">{t.noAlerts}</p>
+            <p className="px-2.5 py-4 text-center text-xs text-(--as-muted)">{t.noAlerts}</p>
           ) : (
             alerts.map((n) => {
               const isUnread = !readIds.has(n.id)
               return (
-                <div key={n.id} className="flex flex-col gap-1 rounded-md px-2 py-2 hover:bg-(--as-sunken) max-md:py-3">
+                <div key={n.id} className="flex flex-col gap-1 rounded-lg px-2.5 py-2 hover:bg-(--as-sunken) max-md:py-3">
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-1.5 text-sm font-semibold text-(--as-ink)">
+                    <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-(--as-ink)">
                       {isUnread && <span aria-hidden className="size-1.5 shrink-0 self-center rounded-full bg-(--as-blue)" />}
                       <span className="truncate">{locale === "id" ? n.titleId : n.titleEn}</span>
                     </span>
-                    <span className="shrink-0 text-xs text-(--as-subtle)">{n.time}</span>
+                    <span className="as-mono shrink-0 text-xs text-(--as-subtle)">{n.time}</span>
                   </div>
-                  <span className="text-xs leading-snug text-(--as-muted)">{locale === "id" ? n.bodyId : n.bodyEn}</span>
+                  <span className="text-xs leading-relaxed text-(--as-muted)">{locale === "id" ? n.bodyId : n.bodyEn}</span>
                 </div>
               )
             })

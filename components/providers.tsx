@@ -62,7 +62,7 @@ export function Providers({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} disableTransitionOnChange>
+    <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} disableTransitionOnChange>
       <LocaleContext.Provider value={{ locale, setLocale, t: getDict(locale) }}>
         <TooltipProvider delay={300} closeDelay={0}>
           {children}

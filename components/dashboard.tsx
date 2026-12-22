@@ -296,6 +296,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
           />
           <PnlReport data={data} />
           <DeskMonitor
+            generatedAt={data.generatedAt}
             activeTab={activeTab}
             onTabChange={setActiveTab}
             positions={filteredPositions}

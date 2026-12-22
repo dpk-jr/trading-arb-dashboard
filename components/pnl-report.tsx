@@ -15,10 +15,10 @@ import type { DashboardPayload, PnlPoint } from "@/lib/types"
 import { useLocale } from "./providers"
 import { ColorChip, VRule, controlClass, menuItemClass, popupClass } from "./primitives"
 
-const EASE = "ease-[cubic-bezier(0.23,1,0.32,1)]"
-const CHART_H = 256
-const PAD_TOP = 38
-const PAD_BOTTOM = 42
+const EASE = "ease-[cubic-bezier(0.22,1,0.36,1)]"
+const CHART_H = 280
+const PAD_TOP = 40
+const PAD_BOTTOM = 44
 
 type Timeframe = "24H" | "7D" | "30D" | "90D"
 type MetricMode = "pnl" | "equity" | "dailyPnl"
@@ -27,8 +27,8 @@ const fmtCurrency = (v: number, signed = false) => {
   const abs = Math.abs(v).toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
-    minimumFractionDigits: Math.abs(v) < 100 ? 2 : 0,
-    maximumFractionDigits: Math.abs(v) < 100 ? 2 : 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   })
   if (!signed) return v < 0 ? `-${abs}` : abs
   return v > 0 ? `+${abs}` : v < 0 ? `-${abs}` : abs
@@ -149,7 +149,6 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
   const metricLabel =
     metric === "equity" ? t.seriesEquity : metric === "dailyPnl" ? t.seriesDaily : t.seriesPrimary
 
-  // Evenly sample at most 7 non-overlapping X-axis ticks
   const axisTicks = useMemo(() => {
     if (points.length <= 7) return points.map((p, i) => ({ index: i, label: p.label }))
     const targetCount = 7
@@ -164,16 +163,15 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
   }, [points])
 
   return (
-    <section aria-labelledby="as-pnl-report" className="flex flex-col gap-5 border-b border-(--as-line) bg-(--as-bg) px-4 py-5">
-      {/* Header: wraps cleanly without overlap on 1024px–1440px+ */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h2 id="as-pnl-report" className="text-base leading-[1.4] font-semibold tracking-[-0.32px] whitespace-nowrap text-(--as-ink)">
+    <section aria-labelledby="as-pnl-report" className="flex flex-col gap-6 border-b border-(--as-line) bg-(--as-bg) px-6 py-6 max-md:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-4">
+          <h2 id="as-pnl-report" className="text-base leading-6 font-medium whitespace-nowrap text-(--as-ink)">
             {t.chartTitle}
           </h2>
-          <div className="flex items-center gap-3.5">
-            <span className="flex items-center gap-1.5 text-sm leading-none font-medium tracking-[-0.28px] whitespace-nowrap text-(--as-muted)">
-              <ColorChip color="#0C8076" className="size-2.5 rounded-[3px]" />
+          <div className="flex items-center gap-4">
+            <span className="flex items-center gap-2 text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted)">
+              <ColorChip color="var(--as-accent-fg)" className="size-2.5" />
               {metricLabel}
             </span>
             <button
@@ -181,25 +179,24 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
               onClick={() => setCompare((v) => !v)}
               aria-pressed={compare}
               className={cn(
-                "flex cursor-pointer items-center gap-1.5 rounded text-sm leading-none font-medium tracking-[-0.28px] whitespace-nowrap text-(--as-muted) outline-none",
-                "transition-opacity duration-200",
+                "flex cursor-pointer items-center gap-2 rounded text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted) outline-none",
+                "transition-opacity duration-150",
                 EASE,
                 !compare && "opacity-45",
-                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgba(12,128,118,0.5)]"
+                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
               )}
             >
-              <ColorChip color="#d97706" className="size-2.5 rounded-[3px]" />
+              <ColorChip color="var(--as-orange)" className="size-2.5" />
               {t.seriesCompare}
             </button>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Metric Switcher */}
           <div
             role="group"
             aria-label="Chart metric"
-            className="inline-flex h-[30px] items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-10"
+            className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-10"
           >
             {(
               [
@@ -213,8 +210,8 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
                 type="button"
                 onClick={() => setMetric(id)}
                 className={cn(
-                  "cursor-pointer rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors",
-                  metric === id ? "bg-(--as-blue) text-white shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
+                  "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
+                  metric === id ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
                 )}
               >
                 {label}
@@ -222,14 +219,11 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
             ))}
           </div>
 
-          {/* Timeframe Menu (auto-closes on select) */}
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger render={<button type="button" className={controlClass} aria-label="Timeframe" />}>
-              <Calendar className="size-3.5 text-(--as-subtle)" strokeWidth={1.9} />
-              <span className="px-[2px] tracking-[-0.28px] whitespace-nowrap">
-                {timeframes.find((f) => f.id === timeframe)?.label}
-              </span>
-              <ChevronDown className="size-3.5 text-(--as-subtle)" strokeWidth={1.9} />
+              <Calendar className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
+              <span className="whitespace-nowrap">{timeframes.find((f) => f.id === timeframe)?.label}</span>
+              <ChevronDown className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" sideOffset={6} className={cn(popupClass, "w-44")}>
               <DropdownMenuRadioGroup
@@ -240,12 +234,7 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
                 }}
               >
                 {timeframes.map((tf) => (
-                  <DropdownMenuRadioItem
-                    key={tf.id}
-                    value={tf.id}
-                    closeOnClick
-                    className={menuItemClass}
-                  >
+                  <DropdownMenuRadioItem key={tf.id} value={tf.id} closeOnClick className={menuItemClass}>
                     {tf.label}
                   </DropdownMenuRadioItem>
                 ))}
@@ -255,17 +244,17 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
 
           <VRule className="max-md:hidden" />
 
-          <label className="flex cursor-pointer items-center gap-1.5 py-[5px]">
-            <span className="px-[2px] text-sm leading-none font-medium tracking-[-0.28px] whitespace-nowrap text-(--as-muted)">
+          <label className="flex cursor-pointer items-center gap-2 py-1">
+            <span className="text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted)">
               <span className="max-xl:hidden">{t.compareToggle}</span>
               <span className="xl:hidden">{t.compareShort}</span>
             </span>
-            <TealToggle checked={compare} onCheckedChange={setCompare} />
+            <MinimalToggle checked={compare} onCheckedChange={setCompare} />
           </label>
         </div>
       </div>
 
-      {/* Dynamic SVG Chart */}
+      {/* Dynamic SVG Chart — The Hero Moment */}
       <div className="max-md:-mx-4 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:px-4 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
         <div className="flex flex-col gap-3 max-md:w-[720px]">
           <div
@@ -277,7 +266,7 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
             onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}
             onKeyDown={onKeyDown}
             onBlur={() => setHover(null)}
-            className="relative w-full cursor-crosshair touch-pan-y max-md:touch-auto outline-none select-none [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[rgba(12,128,118,0.5)]"
+            className="relative w-full cursor-crosshair touch-pan-y max-md:touch-auto outline-none select-none [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--as-accent-fg)"
             style={{ height: CHART_H }}
           >
             <svg
@@ -287,13 +276,13 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
             >
               <defs>
                 <linearGradient id="arbAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#0C8076" stopOpacity="0.34" />
-                  <stop offset="65%" stopColor="#086057" stopOpacity="0.1" />
-                  <stop offset="100%" stopColor="#021513" stopOpacity="0" />
+                  <stop offset="0%" stopColor="var(--as-accent-fg)" stopOpacity="0.16" />
+                  <stop offset="75%" stopColor="var(--as-accent-fg)" stopOpacity="0.03" />
+                  <stop offset="100%" stopColor="var(--as-accent-fg)" stopOpacity="0" />
                 </linearGradient>
               </defs>
 
-              {[0, 64, 128, 192, 256].map((y) => (
+              {[0, 70, 140, 210, 280].map((y) => (
                 <line
                   key={`h-${y}`}
                   x1="0"
@@ -302,7 +291,7 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
                   y2={y}
                   stroke="var(--as-line)"
                   strokeWidth="1"
-                  strokeDasharray="4 4"
+                  strokeDasharray="3 4"
                 />
               ))}
 
@@ -318,7 +307,7 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
                     y2={CHART_H}
                     stroke="var(--as-line)"
                     strokeWidth="1"
-                    strokeDasharray="4 4"
+                    strokeDasharray="3 4"
                   />
                 )
               })}
@@ -330,8 +319,8 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
                   d={comparePath}
                   fill="none"
                   stroke="var(--as-orange)"
-                  strokeWidth="2"
-                  strokeDasharray="5 4"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 4"
                   vectorEffect="non-scaling-stroke"
                 />
               )}
@@ -341,7 +330,7 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
                   d={primaryPath}
                   fill="none"
                   stroke="var(--as-accent-fg)"
-                  strokeWidth="2.5"
+                  strokeWidth="2.25"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   vectorEffect="non-scaling-stroke"
@@ -352,9 +341,9 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
             {points.map((_, i) => {
               const tone =
                 i === low
-                  ? "bg-[rgba(229,72,77,0.1)]"
+                  ? "bg-(--as-red)/5"
                   : i === high
-                    ? "bg-[rgba(12,128,118,0.12)]"
+                    ? "bg-(--as-accent-fg)/7"
                     : hover?.index === i
                       ? "bg-(--as-nav-hover)"
                       : ""
@@ -390,13 +379,13 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
                     label={tag}
                     value={fmtCurrency(val, metric !== "equity")}
                     color={val < 0 && metric !== "equity" ? "var(--as-red)" : "var(--as-accent-fg)"}
-                    style={{ left: `${pct}%`, top: 6 }}
+                    style={{ left: `${pct}%`, top: 8 }}
                   />
                   {compare && (
                     <ValueChip
                       label={t.compareShort}
                       value={fmtCurrency(prev, metric !== "equity")}
-                      color="var(--as-orange)"
+                      color="var(--as-muted)"
                       style={{ left: `${pct}%`, top: CHART_H - 36 }}
                     />
                   )}
@@ -405,14 +394,13 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
             })}
           </div>
 
-          {/* Non-overlapping sparse X-axis Labels */}
-          <div className="flex items-center justify-between text-xs leading-none font-medium tracking-[-0.24px] text-(--as-muted)">
+          <div className="as-mono flex items-center justify-between text-xs leading-4 text-(--as-subtle)">
             {axisTicks.map((tk) => (
               <span
                 key={`${tk.index}-${tk.label}`}
                 className={cn(
                   "whitespace-nowrap",
-                  tk.index === low ? "text-(--as-red)" : tk.index === high ? "text-(--as-green)" : "text-(--as-muted)"
+                  tk.index === low ? "text-(--as-red)" : tk.index === high ? "text-(--as-green)" : "text-(--as-subtle)"
                 )}
               >
                 {tk.label}
@@ -438,34 +426,34 @@ function ValueChip({
 }) {
   return (
     <div
-      className="as-mono absolute z-10 flex -translate-x-1/2 items-center justify-center gap-1.5 rounded-lg bg-(--as-surface) px-2.5 py-1.5 text-xs leading-none font-medium whitespace-nowrap shadow-(--as-shadow-control)"
+      className="as-mono absolute z-10 flex -translate-x-1/2 items-center justify-center gap-1.5 rounded-lg bg-(--as-surface) px-2.5 py-1.5 text-xs leading-none font-normal whitespace-nowrap shadow-(--as-shadow-control)"
       style={style}
     >
-      <span className="text-(--as-subtle)">{label}:</span>
-      <span className="font-semibold" style={{ color }}>
+      <span className="text-(--as-subtle)">{label}</span>
+      <span className="font-medium" style={{ color }}>
         {value}
       </span>
     </div>
   )
 }
 
-function TealToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (v: boolean) => void }) {
+function MinimalToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (v: boolean) => void }) {
   return (
     <SwitchPrimitive.Root
       checked={checked}
       onCheckedChange={(v) => onCheckedChange(v)}
       className={cn(
-        "relative h-5 w-9 shrink-0 cursor-pointer overflow-hidden rounded-[100px] border-[0.5px] outline-none",
-        "transition-[background-color,border-color] duration-200",
+        "relative h-5 w-9 shrink-0 cursor-pointer overflow-hidden rounded-full outline-none",
+        "transition-colors duration-150",
         EASE,
-        "border-(--as-line) bg-(--as-sunken)",
-        "data-checked:border-[#0C8076] data-checked:bg-[linear-gradient(90deg,#0C8076_0%,#086057_100%)]",
-        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgba(12,128,118,0.5)]"
+        "bg-(--as-sunken) shadow-(--as-shadow-control)",
+        "data-checked:bg-(--as-blue)",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
       )}
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          "absolute top-[2px] left-[2px] size-4 rounded-full bg-white shadow-xs transition-transform duration-200 data-checked:translate-x-4 data-checked:bg-[#C6FFFC]",
+          "absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-xs transition-transform duration-150 data-checked:translate-x-4",
           EASE
         )}
       />

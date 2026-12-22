@@ -18,6 +18,7 @@ import { controlClass, menuItemClass, popupClass } from "./primitives"
 import { BottomSheet, SheetClose } from "./sheet"
 
 export type MonitorTab = "positions" | "arbitrage" | "trades" | "accounts"
+type TradeWindow = 7 | 30 | 90
 
 const fmtUsd = (n: number, signed = false) => {
   const abs = Math.abs(n).toLocaleString("en-US", {
@@ -38,6 +39,7 @@ const fmtPrice = (n: number) =>
       : n.toLocaleString("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 6 })
 
 export function DeskMonitor({
+  generatedAt,
   activeTab,
   onTabChange,
   positions,
@@ -49,6 +51,7 @@ export function DeskMonitor({
   hasQuery,
   onReset,
 }: {
+  generatedAt: number
   activeTab: MonitorTab
   onTabChange: (tab: MonitorTab) => void
   positions: PositionRow[]
@@ -63,6 +66,8 @@ export function DeskMonitor({
   const { t } = useLocale()
   const [sideFilter, setSideFilter] = useState<"all" | "LONG" | "SHORT">("all")
   const [signalFilter, setSignalFilter] = useState<"all" | "ACTIONABLE" | "WATCH">("all")
+  const [tradeWindow, setTradeWindow] = useState<TradeWindow>(90)
+  const [tradeLimit, setTradeLimit] = useState(50)
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc")
   const [sheetOpen, setSheetOpen] = useState(false)
 
@@ -79,11 +84,13 @@ export function DeskMonitor({
   }, [arbitrage, signalFilter, sortDir])
 
   const filteredTrades = useMemo(() => {
-    const out = trades.filter((tr) =>
-      sideFilter === "all" ? true : sideFilter === "LONG" ? tr.side === "BUY" : tr.side === "SELL"
-    )
+    const cutoff = generatedAt - tradeWindow * 86400 * 1000
+    const out = trades.filter((tr) => {
+      if (tr.timestamp < cutoff) return false
+      return sideFilter === "all" ? true : sideFilter === "LONG" ? tr.side === "BUY" : tr.side === "SELL"
+    })
     return out.sort((a, b) => (sortDir === "desc" ? b.timestamp - a.timestamp : a.timestamp - b.timestamp))
-  }, [trades, sideFilter, sortDir])
+  }, [trades, generatedAt, tradeWindow, sideFilter, sortDir])
 
   const filteredAccounts = useMemo(() => {
     return [...accounts].sort((a, b) => (sortDir === "desc" ? b.equity - a.equity : a.equity - b.equity))
@@ -122,6 +129,8 @@ export function DeskMonitor({
   const resetAll = () => {
     setSideFilter("all")
     setSignalFilter("all")
+    setTradeWindow(90)
+    setTradeLimit(50)
     onReset()
   }
 
@@ -129,18 +138,17 @@ export function DeskMonitor({
     <section
       id="desk-monitor"
       aria-labelledby="as-desk-monitor"
-      className="flex flex-1 flex-col gap-5 bg-(--as-bg) px-4 py-5"
+      className="flex flex-1 flex-col gap-5 bg-(--as-bg) px-6 py-6 max-md:px-4"
     >
-      {/* Header & Tabs */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-          <h2 id="as-desk-monitor" className="text-base leading-[1.4] font-semibold tracking-[-0.32px] text-(--as-ink)">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-4">
+          <h2 id="as-desk-monitor" className="text-base leading-6 font-medium text-(--as-ink)">
             {t.monitorTitle}
           </h2>
           <div
             role="tablist"
             aria-label={t.monitorTitle}
-            className="flex flex-wrap items-center gap-1 rounded-xl bg-(--as-sunken) p-1 shadow-(--as-shadow-control)"
+            className="flex flex-wrap items-center gap-1 rounded-lg bg-(--as-sunken) p-1 shadow-(--as-shadow-control)"
           >
             {tabs.map((tab) => {
               const active = activeTab === tab.id
@@ -152,21 +160,12 @@ export function DeskMonitor({
                   aria-selected={active}
                   onClick={() => onTabChange(tab.id)}
                   className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors",
-                    active
-                      ? "bg-(--as-blue) text-white shadow-xs"
-                      : "text-(--as-muted) hover:text-(--as-ink)"
+                    "inline-flex h-7 cursor-pointer items-center gap-2 rounded-md px-2.5 text-xs font-medium transition-colors",
+                    active ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
                   )}
                 >
                   <span>{tab.label}</span>
-                  <span
-                    className={cn(
-                      "as-mono rounded-full px-1.5 py-0.5 text-[10px] leading-none",
-                      active ? "bg-white/20 text-[#C6FFFC]" : "bg-(--as-surface) text-(--as-subtle)"
-                    )}
-                  >
-                    {tab.count}
-                  </span>
+                  <span className="as-mono text-xs text-(--as-subtle)">{tab.count}</span>
                 </button>
               )
             })}
@@ -180,13 +179,9 @@ export function DeskMonitor({
           onOpenChange={setSheetOpen}
           trigger={
             <button type="button" className={cn(controlClass, "md:hidden")}>
-              <ListFilter aria-hidden className="size-3.5 shrink-0" strokeWidth={1.85} />
+              <ListFilter aria-hidden className="size-4 shrink-0" strokeWidth={1.5} />
               <span>{t.filtersBtn}</span>
-              {activeCount > 0 && (
-                <span className="flex size-5 items-center justify-center rounded-full bg-(--as-blue) text-xs font-semibold text-white">
-                  {activeCount}
-                </span>
-              )}
+              {activeCount > 0 && <span className="as-mono text-xs text-(--as-accent-fg)">{activeCount}</span>}
             </button>
           }
           footer={
@@ -199,7 +194,7 @@ export function DeskMonitor({
               >
                 {t.clearAll}
               </button>
-              <SheetClose className="flex h-10 flex-1 cursor-pointer items-center justify-center rounded-lg bg-(--as-blue) text-sm font-medium text-white shadow-(--as-shadow-chip)">
+              <SheetClose className="flex h-10 flex-1 cursor-pointer items-center justify-center rounded-lg bg-(--as-primary-bg) text-sm font-medium text-(--as-primary-fg)">
                 {t.showCount(currentRowCount)}
               </SheetClose>
             </>
@@ -207,7 +202,7 @@ export function DeskMonitor({
         >
           <div className="flex flex-col gap-5 px-2 py-2">
             <div className="flex flex-col gap-2">
-              <p className="text-xs font-medium text-(--as-subtle)">{t.filterVenue}</p>
+              <p className="text-xs font-normal text-(--as-subtle)">{t.filterVenue}</p>
               <div className="flex flex-wrap gap-2">
                 {venues.map((v) => (
                   <button
@@ -217,7 +212,7 @@ export function DeskMonitor({
                     className={cn(
                       controlClass,
                       "h-10 px-3",
-                      selectedVenue === v.id && "bg-(--as-nav-active) text-(--as-accent-fg) ring-1 ring-(--as-blue)"
+                      selectedVenue === v.id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
                     )}
                   >
                     {v.label}
@@ -225,9 +220,33 @@ export function DeskMonitor({
                 ))}
               </div>
             </div>
+            {activeTab === "trades" && (
+              <div className="flex flex-col gap-2">
+                <p className="text-xs font-normal text-(--as-subtle)">{t.filterWindow}</p>
+                <div className="flex flex-wrap gap-2">
+                  {([7, 30, 90] as const).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => {
+                        setTradeWindow(d)
+                        setTradeLimit(50)
+                      }}
+                      className={cn(
+                        controlClass,
+                        "h-10 px-3",
+                        tradeWindow === d && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                      )}
+                    >
+                      {d}D
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {activeTab === "arbitrage" ? (
               <div className="flex flex-col gap-2">
-                <p className="text-xs font-medium text-(--as-subtle)">{t.filterSignal}</p>
+                <p className="text-xs font-normal text-(--as-subtle)">{t.filterSignal}</p>
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
@@ -243,7 +262,7 @@ export function DeskMonitor({
                       className={cn(
                         controlClass,
                         "h-10 px-3",
-                        signalFilter === id && "bg-(--as-nav-active) text-(--as-accent-fg) ring-1 ring-(--as-blue)"
+                        signalFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
                       )}
                     >
                       {label}
@@ -254,7 +273,7 @@ export function DeskMonitor({
             ) : (
               activeTab !== "accounts" && (
                 <div className="flex flex-col gap-2">
-                  <p className="text-xs font-medium text-(--as-subtle)">{t.filterSide}</p>
+                  <p className="text-xs font-normal text-(--as-subtle)">{t.filterSide}</p>
                   <div className="flex flex-wrap gap-2">
                     {(
                       [
@@ -270,7 +289,7 @@ export function DeskMonitor({
                         className={cn(
                           controlClass,
                           "h-10 px-3",
-                          sideFilter === id && "bg-(--as-nav-active) text-(--as-accent-fg) ring-1 ring-(--as-blue)"
+                          sideFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
                         )}
                       >
                         {label}
@@ -283,20 +302,41 @@ export function DeskMonitor({
           </div>
         </BottomSheet>
 
-        {/* Desktop Filter Dropdowns */}
-        <div className="flex items-center gap-2 max-md:hidden">
+        {/* Desktop Filter Controls */}
+        <div className="flex flex-wrap items-center gap-2 max-md:hidden">
+          {activeTab === "trades" && (
+            <div className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control)">
+              {([7, 30, 90] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => {
+                    setTradeWindow(d)
+                    setTradeLimit(50)
+                  }}
+                  className={cn(
+                    "as-mono cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                    tradeWindow === d ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
+                  )}
+                >
+                  {d}D
+                </button>
+              ))}
+            </div>
+          )}
+
           <DropdownMenu>
             <DropdownMenuTrigger render={<button type="button" className={controlClass} />}>
-              <Filter className="size-3.5 text-(--as-subtle)" />
+              <Filter className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
               <span className={cn(selectedVenue !== "all" && "text-(--as-ink)")}>
                 {venues.find((v) => v.id === selectedVenue)?.label}
               </span>
-              <ChevronDown className="size-3.5 text-(--as-subtle)" />
+              <ChevronDown className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" sideOffset={6} className={cn(popupClass, "w-44")}>
               <DropdownMenuRadioGroup value={selectedVenue} onValueChange={(v) => onSelectVenue(v as VenueId | "all")}>
                 {venues.map((v) => (
-                  <DropdownMenuRadioItem key={v.id} value={v.id} className={menuItemClass}>
+                  <DropdownMenuRadioItem key={v.id} value={v.id} closeOnClick className={menuItemClass}>
                     {v.label}
                   </DropdownMenuRadioItem>
                 ))}
@@ -310,17 +350,17 @@ export function DeskMonitor({
                 <span className={cn(signalFilter !== "all" && "text-(--as-ink)")}>
                   {signalFilter === "all" ? t.filterSignal : signalFilter === "ACTIONABLE" ? t.actionable : t.watch}
                 </span>
-                <ChevronDown className="size-3.5 text-(--as-subtle)" />
+                <ChevronDown className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" sideOffset={6} className={cn(popupClass, "w-40")}>
                 <DropdownMenuRadioGroup value={signalFilter} onValueChange={(v) => setSignalFilter(v as typeof signalFilter)}>
-                  <DropdownMenuRadioItem value="all" className={menuItemClass}>
+                  <DropdownMenuRadioItem value="all" closeOnClick className={menuItemClass}>
                     {t.filterAll}
                   </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="ACTIONABLE" className={menuItemClass}>
+                  <DropdownMenuRadioItem value="ACTIONABLE" closeOnClick className={menuItemClass}>
                     {t.actionable}
                   </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="WATCH" className={menuItemClass}>
+                  <DropdownMenuRadioItem value="WATCH" closeOnClick className={menuItemClass}>
                     {t.watch}
                   </DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
@@ -331,19 +371,19 @@ export function DeskMonitor({
               <DropdownMenu>
                 <DropdownMenuTrigger render={<button type="button" className={controlClass} />}>
                   <span className={cn(sideFilter !== "all" && "text-(--as-ink)")}>
-                    {sideFilter === "all" ? t.filterSide : sideFilter}
+                    {sideFilter === "all" ? t.filterSide : sideFilter === "LONG" ? t.long : t.short}
                   </span>
-                  <ChevronDown className="size-3.5 text-(--as-subtle)" />
+                  <ChevronDown className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" sideOffset={6} className={cn(popupClass, "w-36")}>
                   <DropdownMenuRadioGroup value={sideFilter} onValueChange={(v) => setSideFilter(v as typeof sideFilter)}>
-                    <DropdownMenuRadioItem value="all" className={menuItemClass}>
+                    <DropdownMenuRadioItem value="all" closeOnClick className={menuItemClass}>
                       {t.filterAll}
                     </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="LONG" className={menuItemClass}>
+                    <DropdownMenuRadioItem value="LONG" closeOnClick className={menuItemClass}>
                       {t.long}
                     </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="SHORT" className={menuItemClass}>
+                    <DropdownMenuRadioItem value="SHORT" closeOnClick className={menuItemClass}>
                       {t.short}
                     </DropdownMenuRadioItem>
                   </DropdownMenuRadioGroup>
@@ -358,25 +398,26 @@ export function DeskMonitor({
             className={controlClass}
             aria-label="Toggle sort order"
           >
-            {sortDir === "desc" ? <ArrowDown className="size-3.5" /> : <ArrowUp className="size-3.5" />}
-            <span>{sortDir === "desc" ? "High → Low" : "Low → High"}</span>
+            {sortDir === "desc" ? <ArrowDown className="size-4" strokeWidth={1.5} /> : <ArrowUp className="size-4" strokeWidth={1.5} />}
+            <span>{sortDir === "desc" ? "High to low" : "Low to high"}</span>
           </button>
         </div>
       </div>
 
-      {/* Content Area */}
-      {activeTab === "positions" && (
-        <PositionsView rows={filteredPositions} filtered={filtered} onReset={resetAll} />
-      )}
-      {activeTab === "arbitrage" && (
-        <ArbitrageView rows={filteredArb} filtered={filtered} onReset={resetAll} />
-      )}
+      {activeTab === "positions" && <PositionsView rows={filteredPositions} filtered={filtered} onReset={resetAll} />}
+      {activeTab === "arbitrage" && <ArbitrageView rows={filteredArb} filtered={filtered} onReset={resetAll} />}
       {activeTab === "trades" && (
-        <TradesView rows={filteredTrades} filtered={filtered} onReset={resetAll} />
+        <TradesView
+          rows={filteredTrades}
+          limit={tradeLimit}
+          tradeWindow={tradeWindow}
+          onLoadMore={() => setTradeLimit((n) => n + 50)}
+          onShowAll={() => setTradeLimit(filteredTrades.length)}
+          filtered={filtered}
+          onReset={resetAll}
+        />
       )}
-      {activeTab === "accounts" && (
-        <AccountsView rows={filteredAccounts} filtered={filtered} onReset={resetAll} />
-      )}
+      {activeTab === "accounts" && <AccountsView rows={filteredAccounts} filtered={filtered} onReset={resetAll} />}
     </section>
   )
 }
@@ -391,14 +432,14 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
     <>
       <ul className="-my-2 flex flex-col md:hidden">
         {rows.map((p) => (
-          <li key={p.id} className="flex flex-col gap-2.5 border-b border-(--as-line) py-3.5 text-sm last:border-b-0">
+          <li key={p.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <VenueBadge venue={p.venue} label={p.venueLabel} />
-                <span className="font-semibold text-(--as-ink)">{p.symbol}</span>
-                <SidePill side={p.side} />
+                <VenueDot venue={p.venue} label={p.venueLabel} />
+                <span className="font-medium text-(--as-ink)">{p.symbol}</span>
+                <SideText side={p.side} />
               </div>
-              <span className={cn("as-mono font-semibold", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+              <span className={cn("as-mono font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                 {fmtUsd(p.unrealizedPnl, true)}
               </span>
             </div>
@@ -407,7 +448,7 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
                 {p.size.toFixed(4)} ({fmtUsd(p.notionalValue)})
               </span>
               <span className="as-mono">
-                {fmtPrice(p.entryPrice)} → {fmtPrice(p.markPrice)}
+                ${fmtPrice(p.entryPrice)} → ${fmtPrice(p.markPrice)}
               </span>
             </div>
           </li>
@@ -428,47 +469,43 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
           </TableHeader>
           <TableBody>
             {rows.map((p) => (
-              <TableRow key={p.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/50">
+              <TableRow key={p.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
                 <Td>
-                  <div className="flex items-center gap-2.5">
-                    <VenueBadge venue={p.venue} label={p.venueLabel} />
-                    <div className="flex flex-col">
-                      <span className="font-semibold text-(--as-ink)">{p.symbol}</span>
-                      <span className="text-xs text-(--as-subtle)">{p.accountLabel}</span>
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-(--as-ink)">{p.symbol}</span>
+                      <VenueDot venue={p.venue} label={p.venueLabel} />
                     </div>
+                    <span className="as-mono text-xs text-(--as-subtle)">{p.accountLabel}</span>
                   </div>
                 </Td>
                 <Td>
-                  <div className="flex items-center gap-1.5">
-                    <SidePill side={p.side} />
-                    {p.leverage && (
-                      <span className="as-mono rounded bg-(--as-sunken) px-1.5 py-0.5 text-[11px] font-medium text-(--as-muted)">
-                        {p.leverage}x
-                      </span>
-                    )}
+                  <div className="flex items-center gap-2">
+                    <SideText side={p.side} />
+                    {p.leverage && <span className="as-mono text-xs text-(--as-subtle)">{p.leverage}x</span>}
                   </div>
                 </Td>
                 <Td className="as-mono">
-                  <div className="flex flex-col">
-                    <span className="font-semibold text-(--as-ink)">{p.size.toFixed(4)} {p.symbol}</span>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-medium text-(--as-ink)">{p.size.toFixed(4)} {p.symbol}</span>
                     <span className="text-xs text-(--as-muted)">{fmtUsd(p.notionalValue)}</span>
                   </div>
                 </Td>
                 <Td className="as-mono">
-                  <div className="flex flex-col">
+                  <div className="flex flex-col gap-0.5">
                     <span className="text-(--as-ink)">${fmtPrice(p.entryPrice)}</span>
-                    <span className="text-xs text-(--as-muted)">Mark ${fmtPrice(p.markPrice)}</span>
+                    <span className="text-xs text-(--as-subtle)">${fmtPrice(p.markPrice)}</span>
                   </div>
                 </Td>
                 <Td className="as-mono">
-                  <div className="flex flex-col">
+                  <div className="flex flex-col gap-0.5">
                     <span className="text-(--as-muted)">{p.liquidationPrice ? `$${fmtPrice(p.liquidationPrice)}` : "—"}</span>
                     <span className="text-xs text-(--as-subtle)">{p.marginMode}</span>
                   </div>
                 </Td>
                 <Td className="as-mono text-right">
-                  <div className="flex flex-col items-end">
-                    <span className={cn("font-semibold", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                  <div className="flex flex-col items-end gap-0.5">
+                    <span className={cn("font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                       {fmtUsd(p.unrealizedPnl, true)}
                     </span>
                     <span className={cn("text-xs", p.unrealizedPnlPct >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
@@ -495,14 +532,14 @@ function ArbitrageView({ rows, filtered, onReset }: { rows: ArbitrageRow[]; filt
   return (
     <>
       <ul className="-my-2 flex flex-col md:hidden">
-        {rows.map((a) => (
-          <li key={a.id} className="flex flex-col gap-2.5 border-b border-(--as-line) py-3.5 text-sm last:border-b-0">
+        {rows.slice(0, 60).map((a) => (
+          <li key={a.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="font-semibold text-(--as-ink)">{a.symbol}-PERP</span>
-                <SignalPill signal={a.signal} />
+                <span className="font-medium text-(--as-ink)">{a.symbol}</span>
+                <SignalText signal={a.signal} />
               </div>
-              <span className="as-mono font-semibold text-(--as-accent-fg)">{a.priceSpreadBps.toFixed(1)} bps</span>
+              <span className="as-mono font-medium text-(--as-accent-fg)">{a.priceSpreadBps.toFixed(1)} bps</span>
             </div>
             <div className="flex items-center justify-between text-xs text-(--as-muted)">
               <span>
@@ -530,45 +567,45 @@ function ArbitrageView({ rows, filtered, onReset }: { rows: ArbitrageRow[]; filt
           </TableHeader>
           <TableBody>
             {rows.map((a) => (
-              <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/50">
+              <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
                 <Td>
-                  <div className="flex flex-col">
-                    <span className="font-semibold text-(--as-ink)">{a.symbol}</span>
-                    <span className="text-xs text-(--as-subtle)">{a.venues.length} venues</span>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-medium text-(--as-ink)">{a.symbol}</span>
+                    <span className="as-mono text-xs text-(--as-subtle)">{a.venues.length} venues</span>
                   </div>
                 </Td>
                 <Td>
                   <div className="flex items-center gap-2">
-                    <VenueBadge venue={a.longVenue.venue} label={a.longVenue.venueLabel} />
+                    <VenueDot venue={a.longVenue.venue} label={a.longVenue.venueLabel} />
                     <span className="as-mono text-(--as-ink)">${fmtPrice(a.longVenue.markPrice)}</span>
                   </div>
                 </Td>
                 <Td>
                   <div className="flex items-center gap-2">
-                    <VenueBadge venue={a.shortVenue.venue} label={a.shortVenue.venueLabel} />
+                    <VenueDot venue={a.shortVenue.venue} label={a.shortVenue.venueLabel} />
                     <span className="as-mono text-(--as-ink)">${fmtPrice(a.shortVenue.markPrice)}</span>
                   </div>
                 </Td>
                 <Td className="as-mono text-right">
-                  <div className="flex flex-col items-end">
-                    <span className="font-semibold text-(--as-ink)">{a.priceSpreadBps.toFixed(1)} bps</span>
-                    <span className="text-xs text-(--as-muted)">{a.priceSpreadPct.toFixed(3)}%</span>
+                  <div className="flex flex-col items-end gap-0.5">
+                    <span className="font-medium text-(--as-ink)">{a.priceSpreadBps.toFixed(1)} bps</span>
+                    <span className="text-xs text-(--as-subtle)">{a.priceSpreadPct.toFixed(3)}%</span>
                   </div>
                 </Td>
                 <Td className="as-mono text-right">
-                  <div className="flex flex-col items-end">
-                    <span className="font-semibold text-(--as-green)">{a.fundingSpreadApr.toFixed(1)}%</span>
-                    <span className="text-xs text-(--as-muted)">{a.fundingSpread8hPct.toFixed(4)}%/8h</span>
+                  <div className="flex flex-col items-end gap-0.5">
+                    <span className="font-medium text-(--as-green)">{a.fundingSpreadApr.toFixed(1)}%</span>
+                    <span className="text-xs text-(--as-subtle)">{a.fundingSpread8hPct.toFixed(4)}%/8h</span>
                   </div>
                 </Td>
                 <Td className="as-mono text-right">
-                  <span className={cn("font-semibold", a.estNetEdgeBps > 0 ? "text-(--as-green)" : "text-(--as-muted)")}>
+                  <span className={cn("font-medium", a.estNetEdgeBps > 0 ? "text-(--as-green)" : "text-(--as-muted)")}>
                     {a.estNetEdgeBps > 0 ? "+" : ""}
                     {a.estNetEdgeBps.toFixed(1)} bps
                   </span>
                 </Td>
                 <Td className="text-right">
-                  <SignalPill signal={a.signal} />
+                  <SignalText signal={a.signal} />
                 </Td>
               </TableRow>
             ))}
@@ -579,11 +616,30 @@ function ArbitrageView({ rows, filtered, onReset }: { rows: ArbitrageRow[]; filt
   )
 }
 
-/* ------------------------------------------------------------------ Trades */
+/* ------------------------------------------------------------------ Trades (90D) */
 
-function TradesView({ rows, filtered, onReset }: { rows: TradeRow[]; filtered: boolean; onReset: () => void }) {
+function TradesView({
+  rows,
+  limit,
+  tradeWindow,
+  onLoadMore,
+  onShowAll,
+  filtered,
+  onReset,
+}: {
+  rows: TradeRow[]
+  limit: number
+  tradeWindow: TradeWindow
+  onLoadMore: () => void
+  onShowAll: () => void
+  filtered: boolean
+  onReset: () => void
+}) {
   const { t } = useLocale()
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
+
+  const visible = rows.slice(0, limit)
+  const hasMore = visible.length < rows.length
 
   const fmtTime = (ms: number) =>
     new Date(ms).toLocaleString("en-US", {
@@ -595,17 +651,17 @@ function TradesView({ rows, filtered, onReset }: { rows: TradeRow[]; filtered: b
     })
 
   return (
-    <>
+    <div className="flex flex-col gap-4">
       <ul className="-my-2 flex flex-col md:hidden">
-        {rows.slice(0, 40).map((tr) => (
-          <li key={tr.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3.5 text-sm last:border-b-0">
+        {visible.map((tr) => (
+          <li key={tr.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <VenueBadge venue={tr.venue} label={tr.venueLabel} />
-                <span className="font-semibold text-(--as-ink)">{tr.symbol}</span>
-                <SidePill side={tr.side === "BUY" ? "LONG" : "SHORT"} label={tr.side} />
+                <VenueDot venue={tr.venue} label={tr.venueLabel} />
+                <span className="font-medium text-(--as-ink)">{tr.symbol}</span>
+                <SideText side={tr.side === "BUY" ? "LONG" : "SHORT"} label={tr.side} />
               </div>
-              <span className="as-mono font-semibold text-(--as-ink)">{fmtUsd(tr.notional)}</span>
+              <span className="as-mono font-medium text-(--as-ink)">{fmtUsd(tr.notional)}</span>
             </div>
             <div className="flex items-center justify-between text-xs text-(--as-muted)">
               <span className="as-mono">{fmtTime(tr.timestamp)}</span>
@@ -630,37 +686,35 @@ function TradesView({ rows, filtered, onReset }: { rows: TradeRow[]; filtered: b
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.slice(0, 60).map((tr) => (
-              <TableRow key={tr.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/50">
+            {visible.map((tr) => (
+              <TableRow key={tr.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
                 <Td>
-                  <div className="flex items-center gap-2.5">
-                    <VenueBadge venue={tr.venue} label={tr.venueLabel} />
-                    <div className="flex flex-col">
-                      <span className="font-semibold text-(--as-ink)">{tr.symbol}</span>
-                      <span className="text-xs text-(--as-subtle)">{tr.accountLabel}</span>
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-(--as-ink)">{tr.symbol}</span>
+                      <VenueDot venue={tr.venue} label={tr.venueLabel} />
                     </div>
+                    <span className="as-mono text-xs text-(--as-subtle)">{tr.accountLabel}</span>
                   </div>
                 </Td>
                 <Td className="as-mono text-xs text-(--as-muted)">{fmtTime(tr.timestamp)}</Td>
                 <Td>
-                  <SidePill side={tr.side === "BUY" ? "LONG" : "SHORT"} label={tr.side} />
+                  <SideText side={tr.side === "BUY" ? "LONG" : "SHORT"} label={tr.side} />
                 </Td>
                 <Td>
-                  <span className="rounded-md bg-(--as-sunken) px-2 py-1 text-xs font-medium text-(--as-muted)">
-                    {tr.role}
-                  </span>
+                  <span className="as-mono text-xs text-(--as-subtle)">{tr.role}</span>
                 </Td>
                 <Td className="as-mono text-right">
-                  <div className="flex flex-col items-end">
-                    <span className="font-semibold text-(--as-ink)">${fmtPrice(tr.price)}</span>
-                    <span className="text-xs text-(--as-muted)">
+                  <div className="flex flex-col items-end gap-0.5">
+                    <span className="font-medium text-(--as-ink)">${fmtPrice(tr.price)}</span>
+                    <span className="text-xs text-(--as-subtle)">
                       {tr.size.toFixed(4)} ({fmtUsd(tr.notional)})
                     </span>
                   </div>
                 </Td>
                 <Td className="as-mono text-right">
                   {tr.closedPnl !== null ? (
-                    <span className={cn("font-semibold", tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                    <span className={cn("font-medium", tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                       {fmtUsd(tr.closedPnl, true)}
                     </span>
                   ) : (
@@ -672,7 +726,22 @@ function TradesView({ rows, filtered, onReset }: { rows: TradeRow[]; filtered: b
           </TableBody>
         </Table>
       </div>
-    </>
+
+      {/* 90-Day Pagination Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--as-line) pt-4">
+        <span className="as-mono text-xs text-(--as-subtle)">{t.showingOf(visible.length, rows.length, tradeWindow)}</span>
+        {hasMore && (
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={onLoadMore} className={controlClass}>
+              {t.showMore}
+            </button>
+            <button type="button" onClick={onShowAll} className={controlClass}>
+              {t.showAll}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -697,25 +766,25 @@ function AccountsView({ rows, filtered, onReset }: { rows: AccountSummary[]; fil
         </TableHeader>
         <TableBody>
           {rows.map((a) => (
-            <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/50">
+            <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
               <Td>
-                <div className="flex items-center gap-2.5">
-                  <VenueBadge venue={a.venue} label={a.venueLabel} />
-                  <div className="flex flex-col">
-                    <span className="font-semibold text-(--as-ink)">{a.label}</span>
-                    <span className="as-mono text-xs text-(--as-subtle)">{a.address}</span>
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-(--as-ink)">{a.label}</span>
+                    <VenueDot venue={a.venue} label={a.venueLabel} />
                   </div>
+                  <span className="as-mono text-xs text-(--as-subtle)">{a.address}</span>
                 </div>
               </Td>
-              <Td className="as-mono text-right font-semibold text-(--as-ink)">{fmtUsd(a.equity)}</Td>
+              <Td className="as-mono text-right font-medium text-(--as-ink)">{fmtUsd(a.equity)}</Td>
               <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.availableBalance)}</Td>
               <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.marginUsed)}</Td>
               <Td className="as-mono text-right">
-                <div className="flex flex-col items-end">
-                  <span className={cn("font-semibold", a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                <div className="flex flex-col items-end gap-0.5">
+                  <span className={cn("font-medium", a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                     {fmtUsd(a.unrealizedPnl, true)}
                   </span>
-                  <span className="text-xs text-(--as-muted)">rPnL {fmtUsd(a.realizedPnl, true)}</span>
+                  <span className="text-xs text-(--as-subtle)">rPnL {fmtUsd(a.realizedPnl, true)}</span>
                 </div>
               </Td>
               <Td className="as-mono text-right text-(--as-muted)">
@@ -733,7 +802,7 @@ function AccountsView({ rows, filtered, onReset }: { rows: AccountSummary[]; fil
 
 function Th({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <TableHead className={cn("h-auto px-2 py-2.5 text-left align-middle text-xs font-medium text-(--as-subtle)", className)}>
+    <TableHead className={cn("h-10 px-2 text-left align-middle text-xs font-normal text-(--as-subtle)", className)}>
       {children}
     </TableHead>
   )
@@ -743,28 +812,23 @@ function Td({ children, className }: { children: ReactNode; className?: string }
   return <TableCell className={cn("px-2 py-3.5 align-middle", className)}>{children}</TableCell>
 }
 
-function VenueBadge({ venue, label }: { venue: VenueId; label: string }) {
+function VenueDot({ venue, label }: { venue: VenueId; label: string }) {
   const color = VENUE_META[venue].color
   return (
-    <span
-      className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold whitespace-nowrap"
-      style={{ background: `${color}22`, color: "var(--as-ink)", border: `1px solid ${color}55` }}
-    >
+    <span className="inline-flex items-center gap-1.5 rounded-md bg-(--as-sunken) px-2 py-0.5 text-xs font-normal text-(--as-muted) whitespace-nowrap">
       <span className="size-1.5 rounded-full" style={{ background: color }} />
       {label}
     </span>
   )
 }
 
-function SidePill({ side, label }: { side: "LONG" | "SHORT"; label?: string }) {
+function SideText({ side, label }: { side: "LONG" | "SHORT"; label?: string }) {
   const isLong = side === "LONG"
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold",
-        isLong
-          ? "border-[rgba(12,128,118,0.35)] bg-[rgba(12,128,118,0.14)] text-(--as-green)"
-          : "border-[rgba(229,72,77,0.35)] bg-[rgba(229,72,77,0.12)] text-(--as-red)"
+        "as-mono inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium",
+        isLong ? "bg-(--as-green)/10 text-(--as-green)" : "bg-(--as-red)/10 text-(--as-red)"
       )}
     >
       {label ?? side}
@@ -772,18 +836,18 @@ function SidePill({ side, label }: { side: "LONG" | "SHORT"; label?: string }) {
   )
 }
 
-function SignalPill({ signal }: { signal: ArbitrageRow["signal"] }) {
+function SignalText({ signal }: { signal: ArbitrageRow["signal"] }) {
   const { t } = useLocale()
   const label = signal === "ACTIONABLE" ? t.actionable : signal === "WATCH" ? t.watch : t.neutral
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-semibold whitespace-nowrap",
+        "inline-flex items-center rounded px-2 py-0.5 text-xs font-medium whitespace-nowrap",
         signal === "ACTIONABLE"
-          ? "border-[rgba(12,128,118,0.4)] bg-[rgba(12,128,118,0.16)] text-(--as-green)"
+          ? "bg-(--as-green)/10 text-(--as-green)"
           : signal === "WATCH"
-            ? "border-[rgba(217,119,6,0.35)] bg-[rgba(245,158,11,0.12)] text-(--as-orange)"
-            : "border-(--as-line) bg-(--as-sunken) text-(--as-muted)"
+            ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+            : "bg-(--as-sunken) text-(--as-muted)"
       )}
     >
       {label}
