@@ -589,6 +589,7 @@ export function PnlReport({
   const dragBox = useMemo(() => {
     if (!activeRange || points.length === 0) return null
     const n = points.length
+    if (!points[activeRange.lo] || !points[activeRange.hi]) return null
     const t0 = points[0].timestamp
     const t1 = points[n - 1].timestamp
     const span = t1 - t0 || 1
@@ -626,6 +627,7 @@ export function PnlReport({
           </div>
 
           <div className="flex flex-wrap items-baseline gap-3">
+            {/* children are owned by roll(); React must never write text into this node */}
             <span
               ref={rollRef}
               className={cn(
@@ -636,9 +638,7 @@ export function PnlReport({
                     ? "text-(--as-green)"
                     : "text-(--as-red)"
               )}
-            >
-              {fmtCurrency(scrubbedValue, metric !== "equity", hidePrimary)}
-            </span>
+            />
 
             {headlinePct !== null && (
               <span
