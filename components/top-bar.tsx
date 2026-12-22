@@ -25,7 +25,6 @@ export function TopBar({
   onRefresh,
   refreshing,
   autoRefresh,
-  streamConnected,
   onToggleAutoRefresh,
   alerts,
   onSignOut,
@@ -38,7 +37,7 @@ export function TopBar({
   onRefresh: () => void
   refreshing: boolean
   autoRefresh: boolean
-  streamConnected: boolean
+  streamConnected?: boolean
   onToggleAutoRefresh: () => void
   alerts: DashboardAlert[]
   onSignOut: () => void
@@ -76,12 +75,10 @@ export function TopBar({
 
   const isDark = mounted ? resolvedTheme === "dark" : false
   const latestMonthPnl = getLatestMonthPnl(data)
-  const monthBadge = hideEquity
-    ? "$••••"
-    : `${latestMonthPnl > 0 ? "+" : latestMonthPnl < 0 ? "-" : ""}$${Math.abs(latestMonthPnl).toLocaleString("en-US", {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-      })}`
+  const monthBadge = `${latestMonthPnl > 0 ? "+" : latestMonthPnl < 0 ? "-" : ""}$${Math.abs(latestMonthPnl).toLocaleString("en-US", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  })}`
 
   return (
     <header className="relative flex h-16 shrink-0 items-center justify-between gap-4 border-b border-(--as-line) bg-(--as-surface) px-6 max-md:gap-2 max-md:px-4">
@@ -163,33 +160,6 @@ export function TopBar({
         >
           <Search className="size-4" strokeWidth={1.5} />
           {query && <span aria-hidden className="absolute top-2 right-2 size-1.5 rounded-full bg-(--as-blue)" />}
-        </button>
-
-        {/* Live Tracker Pill (low-latency SSE indicator) */}
-        <button
-          type="button"
-          onClick={onToggleAutoRefresh}
-          title={t.autoRefresh}
-          className={cn(
-            controlClass,
-            "hidden sm:inline-flex gap-1.5 px-2.5 text-xs",
-            autoRefresh && streamConnected ? "text-(--as-ink)" : "text-(--as-subtle)"
-          )}
-        >
-          <span
-            aria-hidden
-            className={cn(
-              "size-1.5 rounded-full",
-              autoRefresh && streamConnected
-                ? "animate-pulse bg-(--as-green)"
-                : autoRefresh
-                  ? "bg-amber-500"
-                  : "bg-(--as-subtle)"
-            )}
-          />
-          <span className="as-mono font-medium">
-            {autoRefresh ? (data.syncLatencyMs ? `Live ${data.syncLatencyMs}ms` : "Live") : "Paused"}
-          </span>
         </button>
 
         {/* Hide / Show Equity Toggle */}
@@ -291,13 +261,11 @@ export function TopBar({
               <span
                 className={cn(
                   "as-mono text-xs font-medium max-sm:sr-only",
-                  hideEquity
-                    ? "text-(--as-ink)"
-                    : latestMonthPnl > 0.005
-                      ? "text-(--as-green)"
-                      : latestMonthPnl < -0.005
-                        ? "text-(--as-red)"
-                        : "text-(--as-ink)"
+                  latestMonthPnl > 0.005
+                    ? "text-(--as-green)"
+                    : latestMonthPnl < -0.005
+                      ? "text-(--as-red)"
+                      : "text-(--as-ink)"
                 )}
               >
                 {monthBadge}

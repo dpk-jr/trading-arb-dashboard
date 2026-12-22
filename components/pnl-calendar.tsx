@@ -4,13 +4,10 @@ import { useMemo, useState } from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { CalendarDayPoint, DashboardPayload } from "@/lib/types"
-import { useLocale, usePrivacy } from "./providers"
+import { useLocale } from "./providers"
 import { controlClass } from "./primitives"
 
-const MASKED_USD = "$••••"
-
-const fmtUsd = (v: number, signed = false, hidden = false) => {
-  if (hidden) return MASKED_USD
+const fmtUsd = (v: number, signed = false) => {
   const abs = Math.abs(v).toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
@@ -21,8 +18,7 @@ const fmtUsd = (v: number, signed = false, hidden = false) => {
   return v > 0 ? `+${abs}` : v < 0 ? `-${abs}` : abs
 }
 
-const fmtCompactSigned = (v: number, hidden = false) => {
-  if (hidden) return "•••"
+const fmtCompactSigned = (v: number) => {
   if (Math.abs(v) < 0.005) return "$0"
   const sign = v > 0 ? "+" : "-"
   const abs = Math.abs(v)
@@ -44,7 +40,6 @@ export function getLatestMonthPnl(data: DashboardPayload): number {
 
 export function PnlCalendar({ data }: { data: DashboardPayload }) {
   const { locale, t } = useLocale()
-  const { hideEquity } = usePrivacy()
   const todayUtc = useMemo(() => new Date(data.generatedAt).toISOString().slice(0, 10), [data.generatedAt])
 
   const dayMap = useMemo(() => {
@@ -156,16 +151,14 @@ export function PnlCalendar({ data }: { data: DashboardPayload }) {
             <span
               className={cn(
                 "as-mono font-semibold",
-                hideEquity
-                  ? "text-(--as-ink)"
-                  : monthlyPnl > 0.005
-                    ? "text-(--as-green)"
-                    : monthlyPnl < -0.005
-                      ? "text-(--as-red)"
-                      : "text-(--as-ink)"
+                monthlyPnl > 0.005
+                  ? "text-(--as-green)"
+                  : monthlyPnl < -0.005
+                    ? "text-(--as-red)"
+                    : "text-(--as-ink)"
               )}
             >
-              {fmtUsd(monthlyPnl, true, hideEquity)}
+              {fmtUsd(monthlyPnl, true)}
             </span>
           </div>
 
@@ -277,16 +270,10 @@ export function PnlCalendar({ data }: { data: DashboardPayload }) {
                   <span
                     className={cn(
                       "as-mono truncate text-[10px] leading-tight font-medium",
-                      hideEquity
-                        ? "text-(--as-muted)"
-                        : isWin
-                          ? "text-(--as-green)"
-                          : isLoss
-                            ? "text-(--as-red)"
-                            : "text-(--as-subtle)"
+                      isWin ? "text-(--as-green)" : isLoss ? "text-(--as-red)" : "text-(--as-subtle)"
                     )}
                   >
-                    {fmtCompactSigned(pnl, hideEquity)}
+                    {fmtCompactSigned(pnl)}
                   </span>
                 ) : (
                   <span className="as-mono text-[10px] leading-tight text-(--as-placeholder)">—</span>
@@ -306,24 +293,20 @@ export function PnlCalendar({ data }: { data: DashboardPayload }) {
               <span
                 className={cn(
                   "as-mono font-semibold",
-                  hideEquity
-                    ? "text-(--as-ink)"
-                    : inspectedPoint.dailyPnl > 0.005
-                      ? "text-(--as-green)"
-                      : inspectedPoint.dailyPnl < -0.005
-                        ? "text-(--as-red)"
-                        : "text-(--as-ink)"
+                  inspectedPoint.dailyPnl > 0.005
+                    ? "text-(--as-green)"
+                    : inspectedPoint.dailyPnl < -0.005
+                      ? "text-(--as-red)"
+                      : "text-(--as-ink)"
                 )}
               >
-                {fmtUsd(inspectedPoint.dailyPnl, true, hideEquity)}
+                {fmtUsd(inspectedPoint.dailyPnl, true)}
               </span>
               <span className="as-mono text-(--as-subtle)">
-                {t.calCumPnl} {fmtUsd(inspectedPoint.cumulativePnl, true, hideEquity)}
+                {t.calCumPnl} {fmtUsd(inspectedPoint.cumulativePnl, true)}
               </span>
               {inspectedPoint.volume > 0 && (
-                <span className="as-mono text-(--as-subtle)">
-                  Vol {fmtUsd(inspectedPoint.volume, false, hideEquity)}
-                </span>
+                <span className="as-mono text-(--as-subtle)">Vol {fmtUsd(inspectedPoint.volume)}</span>
               )}
             </div>
           ) : (

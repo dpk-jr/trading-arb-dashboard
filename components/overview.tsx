@@ -86,27 +86,27 @@ export function Overview({
     {
       id: "pnl",
       title: t.kpiNetPnl,
-      value: fmtUsd(netPnl, true, hideEquity),
-      deltaText: fmtUsd(uPnl, true, hideEquity),
-      deltaTone: hideEquity ? "neutral" : uPnl >= 0 ? "positive" : "negative",
-      subtext: `· ${fmtUsd(rPnl, true, hideEquity)} ${t.kpiNetPnlSub}`,
+      value: fmtUsd(netPnl, true),
+      deltaText: fmtUsd(uPnl, true),
+      deltaTone: uPnl >= 0 ? "positive" : "negative",
+      subtext: `· ${fmtUsd(rPnl, true)} ${t.kpiNetPnlSub}`,
       targetSection: "trades",
       breakdown: [
-        ["Unrealized PnL", fmtUsd(uPnl, true, hideEquity)],
-        ["Realized PnL", fmtUsd(rPnl, true, hideEquity)],
+        ["Unrealized PnL", fmtUsd(uPnl, true)],
+        ["Realized PnL", fmtUsd(rPnl, true)],
       ],
     },
     {
       id: "exposure",
       title: t.kpiExposure,
-      value: fmtUsd(totalNtl, false, hideEquity),
+      value: fmtUsd(totalNtl),
       deltaText: `${positions.length} ${t.kpiExposureSub}`,
       deltaTone: "neutral",
-      subtext: `L ${fmtUsd(longNtl, false, hideEquity)} / S ${fmtUsd(shortNtl, false, hideEquity)}`,
+      subtext: `L ${fmtUsd(longNtl)} / S ${fmtUsd(shortNtl)}`,
       targetSection: "positions",
       breakdown: [
-        ["Long notional", fmtUsd(longNtl, false, hideEquity)],
-        ["Short notional", fmtUsd(shortNtl, false, hideEquity)],
+        ["Long notional", fmtUsd(longNtl)],
+        ["Short notional", fmtUsd(shortNtl)],
       ],
     },
     {
@@ -232,7 +232,7 @@ export function Overview({
               <p
                 className={cn(
                   "as-geist tabular truncate text-[28px] leading-none font-medium tracking-[-0.02em]",
-                  card.id === "pnl" && !hideEquity
+                  card.id === "pnl"
                     ? netPnl >= 0
                       ? "text-(--as-green)"
                       : "text-(--as-red)"

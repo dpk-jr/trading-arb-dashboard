@@ -506,7 +506,6 @@ export function DeskMonitor({
 
 function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filtered: boolean; onReset: () => void }) {
   const { t } = useLocale()
-  const { hideEquity } = usePrivacy()
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
 
   return (
@@ -520,18 +519,13 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
                 <span className="font-medium text-(--as-ink)">{p.symbol}</span>
                 <SideText side={p.side} />
               </div>
-              <span
-                className={cn(
-                  "as-mono font-medium",
-                  hideEquity ? "text-(--as-ink)" : p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)"
-                )}
-              >
-                {fmtUsd(p.unrealizedPnl, true, hideEquity)}
+              <span className={cn("as-mono font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                {fmtUsd(p.unrealizedPnl, true)}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs text-(--as-muted)">
               <span className="as-mono">
-                {hideEquity ? "••••" : p.size.toFixed(4)} ({fmtUsd(p.notionalValue, false, hideEquity)})
+                {p.size.toFixed(4)} ({fmtUsd(p.notionalValue)})
               </span>
               <span className="as-mono">
                 ${fmtPrice(p.entryPrice)} → ${fmtPrice(p.markPrice)}
@@ -573,10 +567,8 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
                 </Td>
                 <Td className="as-mono">
                   <div className="flex flex-col gap-0.5">
-                    <span className="font-medium text-(--as-ink)">
-                      {hideEquity ? "••••" : p.size.toFixed(4)} {p.symbol}
-                    </span>
-                    <span className="text-xs text-(--as-muted)">{fmtUsd(p.notionalValue, false, hideEquity)}</span>
+                    <span className="font-medium text-(--as-ink)">{p.size.toFixed(4)} {p.symbol}</span>
+                    <span className="text-xs text-(--as-muted)">{fmtUsd(p.notionalValue)}</span>
                   </div>
                 </Td>
                 <Td className="as-mono">
@@ -593,13 +585,8 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
                 </Td>
                 <Td className="as-mono text-right">
                   <div className="flex flex-col items-end gap-0.5">
-                    <span
-                      className={cn(
-                        "font-medium",
-                        hideEquity ? "text-(--as-ink)" : p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)"
-                      )}
-                    >
-                      {fmtUsd(p.unrealizedPnl, true, hideEquity)}
+                    <span className={cn("font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                      {fmtUsd(p.unrealizedPnl, true)}
                     </span>
                     <span className={cn("text-xs", p.unrealizedPnlPct >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                       {p.unrealizedPnlPct >= 0 ? "+" : ""}
@@ -729,7 +716,6 @@ function TradesView({
   onReset: () => void
 }) {
   const { t } = useLocale()
-  const { hideEquity } = usePrivacy()
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
 
   const visible = rows.slice(0, limit)
@@ -755,12 +741,12 @@ function TradesView({
                 <span className="font-medium text-(--as-ink)">{tr.symbol}</span>
                 <SideText side={tr.side === "BUY" ? "LONG" : "SHORT"} label={tr.side} />
               </div>
-              <span className="as-mono font-medium text-(--as-ink)">{fmtUsd(tr.notional, false, hideEquity)}</span>
+              <span className="as-mono font-medium text-(--as-ink)">{fmtUsd(tr.notional)}</span>
             </div>
             <div className="flex items-center justify-between text-xs text-(--as-muted)">
               <span className="as-mono">{fmtTime(tr.timestamp)}</span>
               <span className="as-mono">
-                {hideEquity ? "••••" : tr.size.toFixed(4)} @ ${fmtPrice(tr.price)}
+                {tr.size.toFixed(4)} @ ${fmtPrice(tr.price)}
               </span>
             </div>
           </li>
@@ -802,19 +788,14 @@ function TradesView({
                   <div className="flex flex-col items-end gap-0.5">
                     <span className="font-medium text-(--as-ink)">${fmtPrice(tr.price)}</span>
                     <span className="text-xs text-(--as-subtle)">
-                      {hideEquity ? "••••" : tr.size.toFixed(4)} ({fmtUsd(tr.notional, false, hideEquity)})
+                      {tr.size.toFixed(4)} ({fmtUsd(tr.notional)})
                     </span>
                   </div>
                 </Td>
                 <Td className="as-mono text-right">
                   {tr.closedPnl !== null ? (
-                    <span
-                      className={cn(
-                        "font-medium",
-                        hideEquity ? "text-(--as-ink)" : tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)"
-                      )}
-                    >
-                      {fmtUsd(tr.closedPnl, true, hideEquity)}
+                    <span className={cn("font-medium", tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                      {fmtUsd(tr.closedPnl, true)}
                     </span>
                   ) : (
                     <span className="text-(--as-subtle)">—</span>
@@ -881,15 +862,10 @@ function AccountsView({ rows, filtered, onReset }: { rows: AccountSummary[]; fil
               <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.marginUsed, false, hideEquity)}</Td>
               <Td className="as-mono text-right">
                 <div className="flex flex-col items-end gap-0.5">
-                  <span
-                    className={cn(
-                      "font-medium",
-                      hideEquity ? "text-(--as-ink)" : a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)"
-                    )}
-                  >
-                    {fmtUsd(a.unrealizedPnl, true, hideEquity)}
+                  <span className={cn("font-medium", a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                    {fmtUsd(a.unrealizedPnl, true)}
                   </span>
-                  <span className="text-xs text-(--as-subtle)">rPnL {fmtUsd(a.realizedPnl, true, hideEquity)}</span>
+                  <span className="text-xs text-(--as-subtle)">rPnL {fmtUsd(a.realizedPnl, true)}</span>
                 </div>
               </Td>
               <Td className="as-mono text-right text-(--as-muted)">
