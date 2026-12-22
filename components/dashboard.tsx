@@ -11,6 +11,7 @@ import { Sidebar, type NavSection } from "./sidebar"
 import { TopBar } from "./top-bar"
 import { Overview } from "./overview"
 import { PnlReport } from "./pnl-report"
+import { PnlCalendar } from "./pnl-calendar"
 import { DeskMonitor, type MonitorTab } from "./desk-monitor"
 
 const EMPTY_PAYLOAD: DashboardPayload = {
@@ -37,6 +38,7 @@ const EMPTY_PAYLOAD: DashboardPayload = {
   arbitrage: [],
   trades: [],
   pnlSeries: { "24H": [], "7D": [], "30D": [], "90D": [] },
+  dailyCalendar: [],
   alerts: [],
 }
 
@@ -327,6 +329,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             onJumpSection={handleNavigate}
           />
           <PnlReport data={data} />
+          <PnlCalendar data={data} />
           <DeskMonitor
             generatedAt={data.generatedAt}
             activeTab={activeTab}

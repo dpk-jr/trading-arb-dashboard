@@ -100,3 +100,133 @@
     animation-duration: 0ms !important;
   }
 }
+
+/* chart-motion primitives (adapted to Assetora / Unslop surface & accent tokens) */
+.assetora .cm-chart {
+  position: relative;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.assetora .cm-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.assetora .cm-axis path.domain {
+  display: none;
+}
+
+.assetora .cm-tick text {
+  fill: var(--as-subtle);
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.assetora .cm-grid {
+  stroke: var(--as-line);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.assetora .cm-zero {
+  stroke: var(--as-ring);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  shape-rendering: crispEdges;
+}
+
+.assetora .cm-line {
+  fill: none;
+  stroke: var(--as-accent-fg);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.assetora .cm-ghost {
+  fill: none;
+  stroke: var(--as-subtle);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.55;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.assetora .cm-area {
+  fill: url(#as-pnl-area-grad);
+  pointer-events: none;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.assetora .cm-guide {
+  stroke: var(--as-ring);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.assetora .cm-dot {
+  fill: var(--as-accent-fg);
+  stroke: var(--as-surface);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.assetora .cm-dot-ghost {
+  fill: var(--as-subtle);
+  stroke: var(--as-surface);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.assetora .cm-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 20;
+  pointer-events: none;
+  opacity: 0;
+  min-width: 176px;
+  border-radius: 10px;
+  background: var(--as-surface);
+  border: 1px solid var(--as-ring);
+  box-shadow: var(--as-shadow-popup);
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--as-ink);
+}
+
+.assetora .cm-roll {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.assetora .cm-slot {
+  display: inline-block;
+  position: relative;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.assetora .cm-glyph {
+  display: inline-block;
+}
+
+.assetora .cm-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+

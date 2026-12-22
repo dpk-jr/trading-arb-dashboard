@@ -3,6 +3,7 @@ import type {
   AccountSummary,
   ArbitrageLeg,
   ArbitrageRow,
+  CalendarDayPoint,
   DashboardAlert,
   DashboardPayload,
   PnlPoint,
@@ -143,8 +144,8 @@ async function fetchLighterVenue(
   const accounts: AccountSummary[] = []
   const positions: PositionRow[] = []
   const trades: TradeRow[] = []
-  const dailyPnlMap = new Map<string, { ts: number; pnl: number; equity: number; volume: number }>()
-  const hourlyPnlMap = new Map<string, { ts: number; pnl: number; equity: number; volume: number }>()
+  const perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
+  const perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
   const marketLegs: ArbitrageLeg[] = []
 
   const errors: string[] = []
@@ -269,7 +270,7 @@ async function fetchLighterVenue(
 
   const now = Date.now()
   const since90d = now - 90 * 86400 * 1000
-  const day24hAgo = now - 26 * 3600 * 1000
+  const day48hAgo = now - 50 * 3600 * 1000
 
   async function fetchLighterTrades90d(cfg: AccountConfig, accountIndex: number) {
     let cursor = ""
@@ -324,53 +325,64 @@ async function fetchLighterVenue(
   }
 
   await Promise.allSettled(
-    subaccountTasks.flatMap(({ cfg, raw }) => [
-      fetchJson<{ pnl?: LighterPnlRaw[] }>(
-        `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1d&start_timestamp=0&end_timestamp=${now}&count_back=95`
-      ).then(({ data }) => {
-        for (const pt of data.pnl ?? []) {
-          const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
-          const dayKey = new Date(tsMs).toISOString().slice(0, 10)
-          const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
-          const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
-          const prev = dailyPnlMap.get(dayKey)
-          dailyPnlMap.set(dayKey, {
-            ts: new Date(dayKey + "T00:00:00Z").getTime(),
-            pnl: (prev?.pnl ?? 0) + pnlVal,
-            equity: (prev?.equity ?? 0) + eqVal,
-            volume: (prev?.volume ?? 0) + num(pt.volume),
-          })
-        }
-      }),
-      fetchJson<{ pnl?: LighterPnlRaw[] }>(
-        `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1h&start_timestamp=${day24hAgo}&end_timestamp=${now}&count_back=25`
-      ).then(({ data }) => {
-        for (const pt of data.pnl ?? []) {
-          const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
-          const hourKey = new Date(tsMs).toISOString().slice(0, 13)
-          const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
-          const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
-          const prev = hourlyPnlMap.get(hourKey)
-          hourlyPnlMap.set(hourKey, {
-            ts: new Date(hourKey + ":00:00Z").getTime(),
-            pnl: (prev?.pnl ?? 0) + pnlVal,
-            equity: (prev?.equity ?? 0) + eqVal,
-            volume: (prev?.volume ?? 0) + num(pt.volume),
-          })
-        }
-      }),
-      fetchLighterTrades90d(cfg, raw.index),
-    ])
-  )
+    subaccountTasks.flatMap(({ cfg, raw }) => {
+      const acctDailyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
+      const acctHourlyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
+      perAccountDailyMaps.push(acctDailyMap)
+      perAccountHourlyMaps.push(acctHourlyMap)
 
-  // Patch totalRealizedPnl on account summaries using latest daily PnL snapshot if available
-  const latestDaily = Array.from(dailyPnlMap.values()).sort((a, b) => a.ts - b.ts).at(-1)
-  if (latestDaily && accounts.length > 0) {
-    const existingRealized = accounts.reduce((s, a) => s + a.realizedPnl, 0)
-    if (existingRealized === 0) {
-      accounts[0].realizedPnl = latestDaily.pnl
-    }
-  }
+      return [
+        fetchJson<{ pnl?: LighterPnlRaw[] }>(
+          `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1d&start_timestamp=0&end_timestamp=${now}&count_back=185`
+        ).then(({ data }) => {
+          for (const pt of data.pnl ?? []) {
+            const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
+            const dayKey = new Date(tsMs).toISOString().slice(0, 10)
+            const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
+            const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
+            const prev = acctDailyMap.get(dayKey)
+            if (!prev || tsMs >= prev.rawTs) {
+              acctDailyMap.set(dayKey, {
+                ts: new Date(dayKey + "T00:00:00Z").getTime(),
+                rawTs: tsMs,
+                pnl: pnlVal,
+                equity: eqVal,
+                volume: num(pt.volume),
+              })
+            }
+          }
+          const latest = Array.from(acctDailyMap.values()).sort((a, b) => a.ts - b.ts).at(-1)
+          if (latest) {
+            const acct = accounts.find((a) => a.accountIndex === raw.index && a.address === cfg.address)
+            if (acct && acct.realizedPnl === 0) {
+              acct.realizedPnl = latest.pnl
+            }
+          }
+        }),
+        fetchJson<{ pnl?: LighterPnlRaw[] }>(
+          `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1h&start_timestamp=${day48hAgo}&end_timestamp=${now}&count_back=50`
+        ).then(({ data }) => {
+          for (const pt of data.pnl ?? []) {
+            const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
+            const hourKey = new Date(tsMs).toISOString().slice(0, 13)
+            const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
+            const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
+            const prev = acctHourlyMap.get(hourKey)
+            if (!prev || tsMs >= prev.rawTs) {
+              acctHourlyMap.set(hourKey, {
+                ts: new Date(hourKey + ":00:00Z").getTime(),
+                rawTs: tsMs,
+                pnl: pnlVal,
+                equity: eqVal,
+                volume: num(pt.volume),
+              })
+            }
+          }
+        }),
+        fetchLighterTrades90d(cfg, raw.index),
+      ]
+    })
+  )
 
   const health: VenueHealth = {
     venue,
@@ -381,7 +393,7 @@ async function fetchLighterVenue(
     error: errors.length ? errors.join("; ") : undefined,
   }
 
-  return { health, accounts, positions, trades, dailyPnlMap, hourlyPnlMap, marketLegs }
+  return { health, accounts, positions, trades, perAccountDailyMaps, perAccountHourlyMaps, marketLegs }
 }
 
 /* ------------------------------------------------------------------ TxFlow */
@@ -711,8 +723,8 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
   const accounts: AccountSummary[] = []
   const positions: PositionRow[] = []
   const trades: TradeRow[] = []
-  const dailyPnlMap = new Map<string, { ts: number; pnl: number; equity: number }>()
-  const hourlyPnlMap = new Map<string, { ts: number; pnl: number; equity: number }>()
+  const perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>> = []
+  const perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>> = []
   const marketLegs: ArbitrageLeg[] = []
   const errors: string[] = []
 
@@ -782,6 +794,9 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
 
     if (portRes.status === "fulfilled") {
       const seriesMap = new Map(portRes.value.data.data ?? [])
+      const acctDailyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>()
+      const acctHourlyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>()
+
       const totalAll = seriesMap.get("totalAll")
       if (totalAll?.accountEquityHistory) {
         const pnlLookup = new Map<number, number>(
@@ -790,12 +805,15 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
         for (const [tsRaw, eqStr] of totalAll.accountEquityHistory) {
           const tsMs = tsRaw > 1e14 ? Math.floor(tsRaw / 1000) : tsRaw
           const dayKey = new Date(tsMs).toISOString().slice(0, 10)
-          const prev = dailyPnlMap.get(dayKey)
-          dailyPnlMap.set(dayKey, {
-            ts: new Date(dayKey + "T00:00:00Z").getTime(),
-            equity: (prev?.equity ?? 0) + num(eqStr),
-            pnl: (prev?.pnl ?? 0) + (pnlLookup.get(tsRaw) ?? 0),
-          })
+          const prev = acctDailyMap.get(dayKey)
+          if (!prev || tsMs >= prev.rawTs) {
+            acctDailyMap.set(dayKey, {
+              ts: new Date(dayKey + "T00:00:00Z").getTime(),
+              rawTs: tsMs,
+              equity: num(eqStr),
+              pnl: pnlLookup.get(tsRaw) ?? 0,
+            })
+          }
         }
       }
       const totalDay = seriesMap.get("totalDay")
@@ -806,14 +824,20 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
         for (const [tsRaw, eqStr] of totalDay.accountEquityHistory) {
           const tsMs = tsRaw > 1e14 ? Math.floor(tsRaw / 1000) : tsRaw
           const hourKey = new Date(tsMs).toISOString().slice(0, 13)
-          const prev = hourlyPnlMap.get(hourKey)
-          hourlyPnlMap.set(hourKey, {
-            ts: new Date(hourKey + ":00:00Z").getTime(),
-            equity: (prev?.equity ?? 0) + num(eqStr),
-            pnl: (prev?.pnl ?? 0) + (pnlLookup.get(tsRaw) ?? 0),
-          })
+          const prev = acctHourlyMap.get(hourKey)
+          if (!prev || tsMs >= prev.rawTs) {
+            acctHourlyMap.set(hourKey, {
+              ts: new Date(hourKey + ":00:00Z").getTime(),
+              rawTs: tsMs,
+              equity: num(eqStr),
+              pnl: pnlLookup.get(tsRaw) ?? 0,
+            })
+          }
         }
       }
+
+      if (acctDailyMap.size > 0) perAccountDailyMaps.push(acctDailyMap)
+      if (acctHourlyMap.size > 0) perAccountHourlyMaps.push(acctHourlyMap)
     }
 
     if (accRes.status === "fulfilled") {
@@ -893,7 +917,7 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
     error: errors.length ? errors.join("; ") : undefined,
   }
 
-  return { health, accounts, positions, trades, dailyPnlMap, hourlyPnlMap, marketLegs }
+  return { health, accounts, positions, trades, perAccountDailyMaps, perAccountHourlyMaps, marketLegs }
 }
 
 /* ------------------------------------------------------------------ Arbitrage Engine */
@@ -960,7 +984,7 @@ function computeArbitrage(allLegs: ArbitrageLeg[]): ArbitrageRow[] {
 /* ------------------------------------------------------------------ Time Series Merger */
 
 function mergePnlTimeline(
-  maps: Array<Map<string, { ts: number; pnl: number; equity: number; volume?: number }>>,
+  maps: Array<Map<string, { ts: number; rawTs?: number; pnl: number; equity: number; volume?: number }>>,
   keysCount: number,
   isHourly: boolean,
   currentEquityFallback: number,
@@ -982,14 +1006,23 @@ function mergePnlTimeline(
         equity: currentEquityFallback,
         pnl: currentPnlFallback,
         dailyPnl: 0,
-        prevPnl: currentPnlFallback * 0.9,
+        prevPnl: currentPnlFallback,
         volume: 0,
       }
     })
   }
 
-  // Forward-fill each source across unified keys so cumulative totals don't dip when one venue has no trade on a given day
-  const lastPerSource = maps.map(() => ({ pnl: 0, equity: 0 }))
+  // Forward-fill each individual account across unified keys; for hourly 24H/48H series,
+  // seed accounts whose first snapshot lands later in the window with their earliest snapshot so equity/PnL don't jump from 0.
+  const firstKey = sortedKeys[0]
+  const lastPerSource = maps.map((m) => {
+    if (isHourly && m.size > 0 && !m.has(firstKey)) {
+      const earliestKey = Array.from(m.keys()).sort()[0]
+      const earliest = earliestKey ? m.get(earliestKey) : undefined
+      if (earliest) return { pnl: earliest.pnl, equity: earliest.equity }
+    }
+    return { pnl: 0, equity: 0 }
+  })
   const fullSeries: PnlPoint[] = []
 
   sortedKeys.forEach((key, idx) => {
@@ -1023,10 +1056,21 @@ function mergePnlTimeline(
   })
 
   const sliced = fullSeries.slice(-keysCount)
-  // Compute comparison curve (previous window shifted or smoothed baseline)
+  const hasFullPrior = fullSeries.length >= sliced.length * 2
+  const availPrior = fullSeries.length - sliced.length
+
   return sliced.map((pt, i) => {
-    const prevIdx = Math.max(0, fullSeries.length - sliced.length - sliced.length + i)
-    const prevBaseline = fullSeries[prevIdx]?.pnl ?? pt.pnl * 0.85
+    let prevBaseline = pt.pnl
+    if (hasFullPrior) {
+      const prevIdx = fullSeries.length - sliced.length * 2 + i
+      prevBaseline = fullSeries[prevIdx]?.pnl ?? pt.pnl
+    } else if (availPrior > 1) {
+      const ratio = sliced.length > 1 ? i / (sliced.length - 1) : 0
+      const prevIdx = Math.min(availPrior - 1, Math.round(ratio * (availPrior - 1)))
+      prevBaseline = fullSeries[prevIdx]?.pnl ?? pt.pnl
+    } else {
+      prevBaseline = fullSeries[0]?.pnl ?? pt.pnl
+    }
     return { ...pt, prevPnl: prevBaseline }
   })
 }
@@ -1084,8 +1128,16 @@ export async function buildDashboardPayload(): Promise<DashboardPayload> {
   const bestArb = arbitrage[0]
   const actionableArbs = arbitrage.filter((a) => a.signal === "ACTIONABLE")
 
-  const dailyMaps = [coreRes.dailyPnlMap, rhRes.dailyPnlMap, arcusRes.dailyPnlMap]
-  const hourlyMaps = [coreRes.hourlyPnlMap, rhRes.hourlyPnlMap, arcusRes.hourlyPnlMap]
+  const dailyMaps = [
+    ...coreRes.perAccountDailyMaps,
+    ...rhRes.perAccountDailyMaps,
+    ...arcusRes.perAccountDailyMaps,
+  ]
+  const hourlyMaps = [
+    ...coreRes.perAccountHourlyMaps,
+    ...rhRes.perAccountHourlyMaps,
+    ...arcusRes.perAccountHourlyMaps,
+  ]
 
   const pnlSeries = {
     "24H": mergePnlTimeline(hourlyMaps, 24, true, totalEquity, netPnl),
@@ -1093,6 +1145,16 @@ export async function buildDashboardPayload(): Promise<DashboardPayload> {
     "30D": mergePnlTimeline(dailyMaps, 30, false, totalEquity, netPnl),
     "90D": mergePnlTimeline(dailyMaps, 90, false, totalEquity, netPnl),
   }
+
+  const calendarPoints = mergePnlTimeline(dailyMaps, 185, false, totalEquity, netPnl)
+  const dailyCalendar: CalendarDayPoint[] = calendarPoints.map((pt) => ({
+    date: pt.fullDate,
+    timestamp: pt.timestamp,
+    dailyPnl: pt.dailyPnl,
+    cumulativePnl: pt.pnl,
+    equity: pt.equity,
+    volume: pt.volume,
+  }))
 
   // Generate dynamic notifications from live state
   const alerts: DashboardAlert[] = []
@@ -1158,6 +1220,7 @@ export async function buildDashboardPayload(): Promise<DashboardPayload> {
     arbitrage,
     trades,
     pnlSeries,
+    dailyCalendar,
     alerts,
   }
 }

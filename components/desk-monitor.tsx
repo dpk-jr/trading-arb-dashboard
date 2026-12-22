@@ -66,6 +66,7 @@ export function DeskMonitor({
   const { t } = useLocale()
   const [sideFilter, setSideFilter] = useState<"all" | "LONG" | "SHORT">("all")
   const [signalFilter, setSignalFilter] = useState<"all" | "ACTIONABLE" | "WATCH">("all")
+  const [roleFilter, setRoleFilter] = useState<"all" | "MAKER" | "TAKER">("all")
   const [tradeWindow, setTradeWindow] = useState<TradeWindow>(90)
   const [tradeLimit, setTradeLimit] = useState(50)
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc")
@@ -87,10 +88,15 @@ export function DeskMonitor({
     const cutoff = generatedAt - tradeWindow * 86400 * 1000
     const out = trades.filter((tr) => {
       if (tr.timestamp < cutoff) return false
-      return sideFilter === "all" ? true : sideFilter === "LONG" ? tr.side === "BUY" : tr.side === "SELL"
+      if (sideFilter !== "all") {
+        const wantSide = sideFilter === "LONG" ? "BUY" : "SELL"
+        if (tr.side !== wantSide) return false
+      }
+      if (roleFilter !== "all" && tr.role !== roleFilter) return false
+      return true
     })
     return out.sort((a, b) => (sortDir === "desc" ? b.timestamp - a.timestamp : a.timestamp - b.timestamp))
-  }, [trades, generatedAt, tradeWindow, sideFilter, sortDir])
+  }, [trades, generatedAt, tradeWindow, sideFilter, roleFilter, sortDir])
 
   const filteredAccounts = useMemo(() => {
     return [...accounts].sort((a, b) => (sortDir === "desc" ? b.equity - a.equity : a.equity - b.equity))
@@ -98,7 +104,17 @@ export function DeskMonitor({
 
   const activeCount =
     (selectedVenue !== "all" ? 1 : 0) +
-    (activeTab === "arbitrage" ? (signalFilter !== "all" ? 1 : 0) : sideFilter !== "all" ? 1 : 0)
+    (activeTab === "arbitrage"
+      ? signalFilter !== "all"
+        ? 1
+        : 0
+      : activeTab === "trades"
+        ? (sideFilter !== "all" ? 1 : 0) + (roleFilter !== "all" ? 1 : 0)
+        : activeTab === "positions"
+          ? sideFilter !== "all"
+            ? 1
+            : 0
+          : 0)
 
   const currentRowCount =
     activeTab === "positions"
@@ -124,11 +140,13 @@ export function DeskMonitor({
     { id: "arcus", label: VENUE_META.arcus.label },
   ]
 
-  const filtered = selectedVenue !== "all" || sideFilter !== "all" || signalFilter !== "all" || hasQuery
+  const filtered =
+    selectedVenue !== "all" || sideFilter !== "all" || signalFilter !== "all" || roleFilter !== "all" || hasQuery
 
   const resetAll = () => {
     setSideFilter("all")
     setSignalFilter("all")
+    setRoleFilter("all")
     setTradeWindow(90)
     setTradeLimit(50)
     onReset()
@@ -221,28 +239,58 @@ export function DeskMonitor({
               </div>
             </div>
             {activeTab === "trades" && (
-              <div className="flex flex-col gap-2">
-                <p className="text-xs font-normal text-(--as-subtle)">{t.filterWindow}</p>
-                <div className="flex flex-wrap gap-2">
-                  {([7, 30, 90] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => {
-                        setTradeWindow(d)
-                        setTradeLimit(50)
-                      }}
-                      className={cn(
-                        controlClass,
-                        "h-10 px-3",
-                        tradeWindow === d && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
-                      )}
-                    >
-                      {d}D
-                    </button>
-                  ))}
+              <>
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs font-normal text-(--as-subtle)">{t.filterWindow}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {([7, 30, 90] as const).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => {
+                          setTradeWindow(d)
+                          setTradeLimit(50)
+                        }}
+                        className={cn(
+                          controlClass,
+                          "h-10 px-3",
+                          tradeWindow === d && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                        )}
+                      >
+                        {d}D
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs font-normal text-(--as-subtle)">{t.filterRole}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        ["all", t.filterAll],
+                        ["MAKER", t.roleMaker],
+                        ["TAKER", t.roleTaker],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setRoleFilter(id)
+                          setTradeLimit(50)
+                        }}
+                        className={cn(
+                          controlClass,
+                          "h-10 px-3",
+                          roleFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
             )}
             {activeTab === "arbitrage" ? (
               <div className="flex flex-col gap-2">
@@ -390,6 +438,37 @@ export function DeskMonitor({
                 </DropdownMenuContent>
               </DropdownMenu>
             )
+          )}
+
+          {activeTab === "trades" && (
+            <div
+              role="group"
+              aria-label={t.filterRole}
+              className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control)"
+            >
+              {(
+                [
+                  ["all", t.filterAll],
+                  ["MAKER", t.roleMaker],
+                  ["TAKER", t.roleTaker],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setRoleFilter(id)
+                    setTradeLimit(50)
+                  }}
+                  className={cn(
+                    "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
+                    roleFilter === id ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
 
           <button

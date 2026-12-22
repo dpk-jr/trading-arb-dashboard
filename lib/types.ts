@@ -116,6 +116,15 @@ export type PnlPoint = {
   volume: number
 }
 
+export type CalendarDayPoint = {
+  date: string // YYYY-MM-DD (UTC)
+  timestamp: number // ms
+  dailyPnl: number
+  cumulativePnl: number
+  equity: number
+  volume: number
+}
+
 export type DashboardAlert = {
   id: string
   type: "arb" | "pnl" | "fill" | "health"
@@ -156,5 +165,6 @@ export type DashboardPayload = {
     "30D": PnlPoint[]
     "90D": PnlPoint[]
   }
+  dailyCalendar: CalendarDayPoint[]
   alerts: DashboardAlert[]
 }

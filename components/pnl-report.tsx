@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Switch as SwitchPrimitive } from "@base-ui/react/switch"
 import { Calendar, ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -11,14 +11,28 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  axis,
+  crosshair,
+  domain,
+  roll,
+  scale,
+  series,
+  toggle,
+  type AxisApi,
+  type ChartScale,
+  type CrosshairApi,
+  type SeriesApi,
+} from "@/lib/chart-motion"
 import type { DashboardPayload, PnlPoint } from "@/lib/types"
 import { useLocale } from "./providers"
 import { ColorChip, VRule, controlClass, menuItemClass, popupClass } from "./primitives"
 
 const EASE = "ease-[cubic-bezier(0.22,1,0.36,1)]"
-const CHART_H = 280
-const PAD_TOP = 40
-const PAD_BOTTOM = 44
+const VIEW_W = 920
+const VIEW_H = 300
+const PAD = { l: 64, r: 18, t: 18, b: 28 }
+const PLOT: [number, number, number, number] = [PAD.l, PAD.t, VIEW_W - PAD.r, VIEW_H - PAD.b]
 
 type Timeframe = "24H" | "7D" | "30D" | "90D"
 type MetricMode = "pnl" | "equity" | "dailyPnl"
@@ -34,16 +48,38 @@ const fmtCurrency = (v: number, signed = false) => {
   return v > 0 ? `+${abs}` : v < 0 ? `-${abs}` : abs
 }
 
+const fmtAxisUsd = (v: number) => {
+  if (Math.abs(v) < 0.005) return "$0"
+  const sign = v < 0 ? "-" : ""
+  const abs = Math.abs(v)
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`
+  if (abs >= 10_000) return `${sign}$${(abs / 1_000).toFixed(0)}k`
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}k`
+  if (abs >= 100) return `${sign}$${abs.toFixed(0)}`
+  return `${sign}$${abs.toFixed(0)}`
+}
+
+function makeRow(label: string, value: string, toneClass?: string) {
+  const row = document.createElement("div")
+  row.className = "flex items-center justify-between gap-4 leading-5"
+  const k = document.createElement("span")
+  k.className = "text-(--as-subtle)"
+  k.textContent = label
+  const v = document.createElement("span")
+  v.className = cn("as-mono font-medium", toneClass ?? "text-(--as-ink)")
+  v.textContent = value
+  row.append(k, v)
+  return row
+}
+
 export function PnlReport({ data }: { data: DashboardPayload }) {
-  const { t } = useLocale()
+  const { locale, t } = useLocale()
   const [timeframe, setTimeframe] = useState<Timeframe>("30D")
   const [metric, setMetric] = useState<MetricMode>("pnl")
   const [compare, setCompare] = useState(true)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [hover, setHover] = useState<{ index: number; x: number } | null>(null)
 
   const points: PnlPoint[] = useMemo(() => data.pnlSeries[timeframe] ?? [], [data.pnlSeries, timeframe])
-  const count = Math.max(points.length, 1)
 
   const values = useMemo(
     () =>
@@ -55,89 +91,269 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
     [points, metric]
   )
 
-  const prevValues = useMemo(
-    () => points.map((p) => (metric === "equity" ? p.equity * 0.94 : metric === "dailyPnl" ? 0 : p.prevPnl)),
+  const compareValues = useMemo(
+    () =>
+      points.map((p) => {
+        if (metric === "equity") return p.equity
+        if (metric === "dailyPnl") return p.dailyPnl
+        return p.prevPnl
+      }),
     [points, metric]
   )
 
-  const { low, high, minVal, maxVal } = useMemo(() => {
-    if (values.length === 0) return { low: 0, high: 0, minVal: 0, maxVal: 1 }
-    let lo = 0
-    let hi = 0
-    let minV = values[0]
-    let maxV = values[0]
-    for (let i = 0; i < values.length; i++) {
-      if (values[i] < values[lo]) lo = i
-      if (values[i] > values[hi]) hi = i
-      minV = Math.min(minV, values[i])
-      maxV = Math.max(maxV, values[i])
-      if (compare && metric === "pnl") {
-        minV = Math.min(minV, prevValues[i])
-        maxV = Math.max(maxV, prevValues[i])
-      }
-    }
-    if (Math.abs(maxV - minV) < 1e-6) {
-      minV -= 10
-      maxV += 10
-    }
-    return { low: lo, high: hi, minVal: minV, maxVal: maxV }
-  }, [values, prevValues, compare, metric])
+  const latestValue = values.at(-1) ?? 0
+  const firstValue = values[0] ?? 0
+  const periodDelta = metric === "dailyPnl" ? values.reduce((s, v) => s + v, 0) : latestValue - firstValue
 
-  const coords = useMemo(() => {
-    const plotH = CHART_H - PAD_TOP - PAD_BOTTOM
-    const span = maxVal - minVal || 1
-    return values.map((v, i) => {
-      const x = count === 1 ? 500 : (i / (count - 1)) * 1000
-      const y = PAD_TOP + (1 - (v - minVal) / span) * plotH
-      const py = PAD_TOP + (1 - (prevValues[i] - minVal) / span) * plotH
-      return { x, y, py }
-    })
-  }, [values, prevValues, count, minVal, maxVal])
+  const svgRef = useRef<SVGSVGElement | null>(null)
+  const yAxisRef = useRef<SVGGElement | null>(null)
+  const xAxisRef = useRef<SVGGElement | null>(null)
+  const areaRef = useRef<SVGPathElement | null>(null)
+  const lineRef = useRef<SVGPathElement | null>(null)
+  const cmpRef = useRef<SVGPathElement | null>(null)
+  const guideRef = useRef<SVGLineElement | null>(null)
+  const dotRef = useRef<SVGCircleElement | null>(null)
+  const cmpDotRef = useRef<SVGCircleElement | null>(null)
+  const tipRef = useRef<HTMLDivElement | null>(null)
+  const rollRef = useRef<HTMLSpanElement | null>(null)
 
-  const primaryPath = useMemo(() => {
-    if (coords.length === 0) return ""
-    return coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(" ")
-  }, [coords])
+  const ctrlRef = useRef<{
+    x: ChartScale
+    y: ChartScale
+    xa: AxisApi
+    ya: AxisApi
+    main: SeriesApi
+    cmp: SeriesApi
+    ch: CrosshairApi
+    lastMetric: MetricMode
+  } | null>(null)
 
-  const areaPath = useMemo(() => {
-    if (coords.length === 0) return ""
-    return `${primaryPath} L ${coords[coords.length - 1].x.toFixed(1)} ${CHART_H} L ${coords[0].x.toFixed(1)} ${CHART_H} Z`
-  }, [primaryPath, coords])
+  const liveRef = useRef({
+    points,
+    values,
+    compareValues,
+    metric,
+    timeframe,
+    showCompare: compare && metric === "pnl",
+    locale,
+    t,
+  })
 
-  const comparePath = useMemo(() => {
-    if (coords.length === 0) return ""
-    return coords.map((c, i) => `${i === 0 ? "M" : "L"} ${c.x.toFixed(1)} ${c.py.toFixed(1)}`).join(" ")
-  }, [coords])
+  useLayoutEffect(() => {
+    const svg = svgRef.current
+    const yg = yAxisRef.current
+    const xg = xAxisRef.current
+    const pathEl = lineRef.current
+    const areaEl = areaRef.current
+    const cmpEl = cmpRef.current
+    const guideEl = guideRef.current
+    const dotEl = dotRef.current
+    const cmpDotEl = cmpDotRef.current
+    const tipEl = tipRef.current
 
-  const colPct = 100 / count
-  const leftPct = (i: number) => i * colPct
-
-  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (points.length === 0) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    const x = Math.min(Math.max(e.clientX - rect.left, 0), rect.width - 1)
-    const index = Math.min(points.length - 1, Math.floor((x / rect.width) * points.length))
-    setHover({ index, x: (x / rect.width) * 100 })
-  }
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (points.length === 0) return
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") {
-      if (e.key === "Escape") setHover(null)
+    if (!svg || !yg || !xg || !pathEl || !areaEl || !cmpEl || !guideEl || !dotEl || !cmpDotEl || !tipEl) {
       return
     }
-    e.preventDefault()
-    const current = hover?.index ?? (e.key === "ArrowRight" ? -1 : points.length)
-    const next = Math.min(Math.max(current + (e.key === "ArrowRight" ? 1 : -1), 0), points.length - 1)
-    setHover({ index: next, x: leftPct(next) + colPct / 2 })
-  }
 
-  const labelled = new Set<number>()
-  if (points.length > 0) {
-    labelled.add(low)
-    labelled.add(high)
-    if (hover) labelled.add(hover.index)
-  }
+    const initX = scale([0, 1], [PLOT[0], PLOT[2]])
+    const initY = scale([0, 100], [PLOT[3], PLOT[1]])
+
+    const ya = axis(yg, {
+      scale: initY,
+      orient: "left",
+      count: 5,
+      grid: PLOT[2] - PLOT[0],
+      format: fmtAxisUsd,
+      duration: 0,
+    })
+
+    const xa = axis(xg, {
+      scale: initX,
+      orient: "bottom",
+      time: true,
+      utc: true,
+      count: 6,
+      duration: 0,
+    })
+
+    const main = series(pathEl, {
+      x: initX,
+      y: initY,
+      area: areaEl,
+      curve: "monotone",
+      base: 0,
+    })
+
+    const cmp = series(cmpEl, {
+      x: initX,
+      y: initY,
+      curve: "monotone",
+    })
+
+    const ch = crosshair(svg, {
+      count: 0,
+      plot: PLOT,
+      guide: guideEl,
+      dots: [dotEl, cmpDotEl],
+      tip: tipEl,
+      at(i) {
+        const cur = ctrlRef.current
+        const st = liveRef.current
+        if (!cur || i < 0 || i >= st.points.length) return null
+        const px = cur.x(st.points[i].timestamp)
+        const py = cur.y(st.values[i] ?? 0)
+        const ys = st.showCompare ? [py, cur.y(st.compareValues[i] ?? 0)] : [py]
+        return { x: px, ys }
+      },
+      render(i, tip) {
+        const st = liveRef.current
+        const pt = st.points[i]
+        if (!pt) return
+        const val = st.values[i] ?? 0
+        const prevVal = st.compareValues[i] ?? 0
+
+        const header = document.createElement("div")
+        header.className = "mb-1.5 border-b border-(--as-line) pb-1 text-[11px] font-medium text-(--as-muted)"
+        header.textContent =
+          st.timeframe === "24H"
+            ? new Date(pt.timestamp).toLocaleString(st.locale === "id" ? "id-ID" : "en-US", {
+                month: "short",
+                day: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+                hour12: false,
+                timeZone: "UTC",
+              }) + " UTC"
+            : pt.fullDate
+
+        const rows: HTMLElement[] = [header]
+        const primaryLabel =
+          st.metric === "equity"
+            ? st.t.seriesEquity
+            : st.metric === "dailyPnl"
+              ? st.t.seriesDaily
+              : st.t.seriesPrimary
+
+        const tone =
+          st.metric === "equity"
+            ? "text-(--as-ink)"
+            : val > 0
+              ? "text-(--as-green)"
+              : val < 0
+                ? "text-(--as-red)"
+                : "text-(--as-ink)"
+
+        rows.push(makeRow(primaryLabel, fmtCurrency(val, st.metric !== "equity"), tone))
+
+        if (st.metric !== "dailyPnl") {
+          const dayTone = pt.dailyPnl > 0 ? "text-(--as-green)" : pt.dailyPnl < 0 ? "text-(--as-red)" : "text-(--as-muted)"
+          rows.push(makeRow(st.t.seriesDaily, fmtCurrency(pt.dailyPnl, true), dayTone))
+        }
+
+        if (st.showCompare) {
+          rows.push(makeRow(st.t.compareShort, fmtCurrency(prevVal, true), "text-(--as-muted)"))
+        }
+
+        if (pt.volume > 0) {
+          rows.push(makeRow("Vol", fmtCurrency(pt.volume, false), "text-(--as-muted)"))
+        }
+
+        tip.replaceChildren(...rows)
+      },
+      say(i) {
+        const st = liveRef.current
+        const pt = st.points[i]
+        if (!pt) return ""
+        return `${pt.fullDate}: ${fmtCurrency(st.values[i] ?? 0, st.metric !== "equity")}`
+      },
+    })
+
+    ctrlRef.current = {
+      x: initX,
+      y: initY,
+      xa,
+      ya,
+      main,
+      cmp,
+      ch,
+      lastMetric: "pnl",
+    }
+
+    return () => {
+      ch.destroy()
+      main.destroy()
+      cmp.destroy()
+      ctrlRef.current = null
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const cur = ctrlRef.current
+    if (!cur) return
+
+    const showCmp = compare && metric === "pnl"
+    liveRef.current = {
+      points,
+      values,
+      compareValues,
+      metric,
+      timeframe,
+      showCompare: showCmp,
+      locale,
+      t,
+    }
+
+    const count = points.length
+    if (count === 0) {
+      cur.ch.hide()
+      return
+    }
+
+    const t0 = points[0].timestamp
+    const t1 = points[count - 1].timestamp
+    const spanT = t1 - t0
+    const nextX = scale(
+      spanT > 0 ? [t0, t1] : [t0 - 3_600_000, t0 + 3_600_000],
+      [PLOT[0], PLOT[2]]
+    )
+
+    const allVals = showCmp ? [...values, ...compareValues] : values
+    const metricChanged = cur.lastMetric !== metric
+    const nextDom = domain(allVals, {
+      current: metricChanged ? undefined : cur.y.domain,
+      zero: metric !== "equity",
+      count: 5,
+      keep: metric === "equity" ? 0.45 : 0.6,
+      pad: 0.06,
+    })
+    const nextY = scale(nextDom, [PLOT[3], PLOT[1]])
+
+    const primaryPairs: Array<[number, number]> = points.map((p, i) => [p.timestamp, values[i] ?? 0])
+    const comparePairs: Array<[number, number]> = points.map((p, i) => [p.timestamp, compareValues[i] ?? 0])
+
+    cur.x = nextX
+    cur.y = nextY
+    cur.lastMetric = metric
+
+    cur.ya.update(nextY)
+    cur.xa.update(nextX)
+    cur.main.update(primaryPairs, { x: nextX, y: nextY })
+    cur.cmp.update(comparePairs, { x: nextX, y: nextY })
+
+    if (cmpRef.current) {
+      toggle(cmpRef.current, showCmp)
+    }
+    if (cmpDotRef.current && !showCmp) {
+      cmpDotRef.current.style.opacity = "0"
+    }
+
+    cur.ch.refresh()
+  }, [points, values, compareValues, metric, timeframe, compare, locale, t])
+
+  useLayoutEffect(() => {
+    if (!rollRef.current) return
+    roll(rollRef.current, fmtCurrency(metric === "dailyPnl" ? periodDelta : latestValue, metric !== "equity"))
+  }, [latestValue, periodDelta, metric])
 
   const timeframes: { id: Timeframe; label: string }[] = [
     { id: "24H", label: t.period24h },
@@ -149,46 +365,68 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
   const metricLabel =
     metric === "equity" ? t.seriesEquity : metric === "dailyPnl" ? t.seriesDaily : t.seriesPrimary
 
-  const axisTicks = useMemo(() => {
-    if (points.length <= 7) return points.map((p, i) => ({ index: i, label: p.label }))
-    const targetCount = 7
-    const ticks: { index: number; label: string }[] = []
-    for (let k = 0; k < targetCount; k++) {
-      const idx = Math.round((k / (targetCount - 1)) * (points.length - 1))
-      if (!ticks.some((tk) => tk.index === idx)) {
-        ticks.push({ index: idx, label: points[idx].label })
-      }
-    }
-    return ticks
-  }, [points])
+  const showCompareLegend = metric === "pnl"
 
   return (
-    <section aria-labelledby="as-pnl-report" className="flex flex-col gap-6 border-b border-(--as-line) bg-(--as-bg) px-6 py-6 max-md:px-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <h2 id="as-pnl-report" className="text-base leading-6 font-medium whitespace-nowrap text-(--as-ink)">
-            {t.chartTitle}
-          </h2>
-          <div className="flex items-center gap-4">
-            <span className="flex items-center gap-2 text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted)">
-              <ColorChip color="var(--as-accent-fg)" className="size-2.5" />
-              {metricLabel}
-            </span>
-            <button
-              type="button"
-              onClick={() => setCompare((v) => !v)}
-              aria-pressed={compare}
+    <section
+      aria-labelledby="as-pnl-report"
+      className="flex flex-col gap-5 border-b border-(--as-line) bg-(--as-bg) px-6 py-6 max-md:px-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-4">
+            <h2 id="as-pnl-report" className="text-base leading-6 font-medium whitespace-nowrap text-(--as-ink)">
+              {t.chartTitle}
+            </h2>
+            <div className="flex items-center gap-4">
+              <span className="flex items-center gap-2 text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted)">
+                <ColorChip color="var(--as-accent-fg)" className="size-2.5" />
+                {metricLabel}
+              </span>
+              {showCompareLegend && (
+                <button
+                  type="button"
+                  onClick={() => setCompare((v) => !v)}
+                  aria-pressed={compare}
+                  className={cn(
+                    "flex cursor-pointer items-center gap-2 rounded text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted) outline-none",
+                    "transition-opacity duration-150",
+                    EASE,
+                    !compare && "opacity-45",
+                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
+                  )}
+                >
+                  <ColorChip color="var(--as-subtle)" className="size-2.5" />
+                  {t.seriesCompare}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-baseline gap-2.5">
+            <span
+              ref={rollRef}
               className={cn(
-                "flex cursor-pointer items-center gap-2 rounded text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted) outline-none",
-                "transition-opacity duration-150",
-                EASE,
-                !compare && "opacity-45",
-                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
+                "cm-roll as-mono text-2xl leading-8 font-semibold tracking-tight",
+                metric === "equity"
+                  ? "text-(--as-ink)"
+                  : (metric === "dailyPnl" ? periodDelta : latestValue) >= 0
+                    ? "text-(--as-green)"
+                    : "text-(--as-red)"
               )}
             >
-              <ColorChip color="var(--as-orange)" className="size-2.5" />
-              {t.seriesCompare}
-            </button>
+              {fmtCurrency(metric === "dailyPnl" ? periodDelta : latestValue, metric !== "equity")}
+            </span>
+            {metric !== "dailyPnl" && points.length > 1 && (
+              <span
+                className={cn(
+                  "as-mono text-xs font-medium",
+                  periodDelta >= 0 ? "text-(--as-green)" : "text-(--as-red)"
+                )}
+              >
+                {fmtCurrency(periodDelta, true)} ({timeframe})
+              </span>
+            )}
           </div>
         </div>
 
@@ -242,198 +480,55 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <VRule className="max-md:hidden" />
-
-          <label className="flex cursor-pointer items-center gap-2 py-1">
-            <span className="text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted)">
-              <span className="max-xl:hidden">{t.compareToggle}</span>
-              <span className="xl:hidden">{t.compareShort}</span>
-            </span>
-            <MinimalToggle checked={compare} onCheckedChange={setCompare} />
-          </label>
+          {showCompareLegend && (
+            <>
+              <VRule className="max-md:hidden" />
+              <label className="flex cursor-pointer items-center gap-2 py-1">
+                <span className="text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted)">
+                  <span className="max-xl:hidden">{t.compareToggle}</span>
+                  <span className="xl:hidden">{t.compareShort}</span>
+                </span>
+                <MinimalToggle checked={compare} onCheckedChange={setCompare} />
+              </label>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Dynamic SVG Chart — The Hero Moment */}
+      {/* Motion-orchestrated SVG chart */}
       <div className="max-md:-mx-4 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:px-4 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
-        <div className="flex flex-col gap-3 max-md:w-[720px]">
-          <div
+        <div className="cm-chart relative w-full max-md:min-w-[640px]">
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
             role="img"
-            tabIndex={0}
             aria-label={`${t.chartTitle} (${timeframe})`}
-            onPointerDown={onPointerMove}
-            onPointerMove={onPointerMove}
-            onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}
-            onKeyDown={onKeyDown}
-            onBlur={() => setHover(null)}
-            className="relative w-full cursor-crosshair touch-pan-y max-md:touch-auto outline-none select-none [-webkit-tap-highlight-color:transparent] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--as-accent-fg)"
-            style={{ height: CHART_H }}
+            className="cm-svg aspect-[920/300] w-full max-h-[320px] cursor-crosshair focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--as-accent-fg)"
           >
-            <svg
-              viewBox={`0 0 1000 ${CHART_H}`}
-              preserveAspectRatio="none"
-              className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-            >
-              <defs>
-                <linearGradient id="arbAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--as-accent-fg)" stopOpacity="0.16" />
-                  <stop offset="75%" stopColor="var(--as-accent-fg)" stopOpacity="0.03" />
-                  <stop offset="100%" stopColor="var(--as-accent-fg)" stopOpacity="0" />
-                </linearGradient>
-              </defs>
+            <defs>
+              <linearGradient id="as-pnl-area-grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--as-accent-fg)" stopOpacity="0.16" />
+                <stop offset="75%" stopColor="var(--as-accent-fg)" stopOpacity="0.03" />
+                <stop offset="100%" stopColor="var(--as-accent-fg)" stopOpacity="0" />
+              </linearGradient>
+            </defs>
 
-              {[0, 70, 140, 210, 280].map((y) => (
-                <line
-                  key={`h-${y}`}
-                  x1="0"
-                  x2="1000"
-                  y1={y}
-                  y2={y}
-                  stroke="var(--as-line)"
-                  strokeWidth="1"
-                  strokeDasharray="3 4"
-                />
-              ))}
+            <g ref={yAxisRef} className="cm-axis" transform={`translate(${PLOT[0]}, 0)`} />
+            <g ref={xAxisRef} className="cm-axis" transform={`translate(0, ${PLOT[3]})`} />
 
-              {Array.from({ length: Math.min(count, 12) }, (_, i) => {
-                const total = Math.min(count, 12)
-                const x = total <= 1 ? 500 : (i / (total - 1)) * 1000
-                return (
-                  <line
-                    key={`v-${i}`}
-                    x1={x}
-                    x2={x}
-                    y1="0"
-                    y2={CHART_H}
-                    stroke="var(--as-line)"
-                    strokeWidth="1"
-                    strokeDasharray="3 4"
-                  />
-                )
-              })}
+            <path ref={areaRef} className="cm-area" />
+            <path ref={cmpRef} className="cm-ghost" />
+            <path ref={lineRef} className="cm-line" />
 
-              {areaPath && <path d={areaPath} fill="url(#arbAreaGrad)" />}
+            <line ref={guideRef} className="cm-guide" y1={PLOT[1]} y2={PLOT[3]} />
+            <circle ref={cmpDotRef} className="cm-dot-ghost" r={3.5} style={{ opacity: 0 }} />
+            <circle ref={dotRef} className="cm-dot" r={4.5} style={{ opacity: 0 }} />
+          </svg>
 
-              {compare && comparePath && (
-                <path
-                  d={comparePath}
-                  fill="none"
-                  stroke="var(--as-orange)"
-                  strokeWidth="1.5"
-                  strokeDasharray="4 4"
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
-
-              {primaryPath && (
-                <path
-                  d={primaryPath}
-                  fill="none"
-                  stroke="var(--as-accent-fg)"
-                  strokeWidth="2.25"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
-                />
-              )}
-            </svg>
-
-            {points.map((_, i) => {
-              const tone =
-                i === low
-                  ? "bg-(--as-red)/5"
-                  : i === high
-                    ? "bg-(--as-accent-fg)/7"
-                    : hover?.index === i
-                      ? "bg-(--as-nav-hover)"
-                      : ""
-              if (!tone) return null
-              return (
-                <div
-                  key={`band-${i}`}
-                  aria-hidden
-                  className={cn("pointer-events-none absolute top-0 h-full", tone)}
-                  style={{ left: `${leftPct(i)}%`, width: `${colPct}%` }}
-                />
-              )
-            })}
-
-            {hover && (
-              <div
-                aria-hidden
-                className="pointer-events-none absolute top-0 h-full w-px bg-(--as-subtle)"
-                style={{ left: `${hover.x}%` }}
-              />
-            )}
-
-            {Array.from(labelled).map((i) => {
-              const pt = points[i]
-              if (!pt) return null
-              const val = values[i]
-              const prev = prevValues[i]
-              const pct = Math.min(Math.max(leftPct(i) + colPct / 2, 10), 90)
-              const tag = i === high && hover?.index !== i ? t.bestDay : i === low && hover?.index !== i ? t.worstDay : pt.label
-              return (
-                <div key={`chip-${i}`} aria-hidden className="pointer-events-none">
-                  <ValueChip
-                    label={tag}
-                    value={fmtCurrency(val, metric !== "equity")}
-                    color={val < 0 && metric !== "equity" ? "var(--as-red)" : "var(--as-accent-fg)"}
-                    style={{ left: `${pct}%`, top: 8 }}
-                  />
-                  {compare && (
-                    <ValueChip
-                      label={t.compareShort}
-                      value={fmtCurrency(prev, metric !== "equity")}
-                      color="var(--as-muted)"
-                      style={{ left: `${pct}%`, top: CHART_H - 36 }}
-                    />
-                  )}
-                </div>
-              )
-            })}
-          </div>
-
-          <div className="as-mono flex items-center justify-between text-xs leading-4 text-(--as-subtle)">
-            {axisTicks.map((tk) => (
-              <span
-                key={`${tk.index}-${tk.label}`}
-                className={cn(
-                  "whitespace-nowrap",
-                  tk.index === low ? "text-(--as-red)" : tk.index === high ? "text-(--as-green)" : "text-(--as-subtle)"
-                )}
-              >
-                {tk.label}
-              </span>
-            ))}
-          </div>
+          <div ref={tipRef} className="cm-tip" />
         </div>
       </div>
     </section>
-  )
-}
-
-function ValueChip({
-  label,
-  value,
-  color,
-  style,
-}: {
-  label: string
-  value: string
-  color: string
-  style: CSSProperties
-}) {
-  return (
-    <div
-      className="as-mono absolute z-10 flex -translate-x-1/2 items-center justify-center gap-1.5 rounded-lg bg-(--as-surface) px-2.5 py-1.5 text-xs leading-none font-normal whitespace-nowrap shadow-(--as-shadow-control)"
-      style={style}
-    >
-      <span className="text-(--as-subtle)">{label}</span>
-      <span className="font-medium" style={{ color }}>
-        {value}
-      </span>
-    </div>
   )
 }
 
