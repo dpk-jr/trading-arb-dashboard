@@ -3,19 +3,21 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { useTheme } from "next-themes"
-import { Bell, Download, HelpCircle, LogOut, Menu, Moon, RefreshCw, Search, Sun } from "lucide-react"
+import { Bell, CalendarDays, Download, Eye, EyeOff, HelpCircle, LogOut, Menu, Moon, RefreshCw, Search, Sun } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
-import type { DashboardAlert } from "@/lib/types"
-import { useLocale } from "./providers"
+import type { DashboardAlert, DashboardPayload } from "@/lib/types"
+import { useLocale, usePrivacy } from "./providers"
 import { AdaptivePopover } from "./sheet"
 import { VRule, controlClass } from "./primitives"
 import { BrandMark } from "./sidebar"
+import { PnlCalendar, getLatestMonthPnl } from "./pnl-calendar"
 
 const iconButtonClass = cn(controlClass, "size-8 justify-center px-0 max-md:size-10")
 const subscribeNoop = () => () => {}
 
 export function TopBar({
+  data,
   query,
   onQuery,
   onExport,
@@ -23,10 +25,12 @@ export function TopBar({
   onRefresh,
   refreshing,
   autoRefresh,
+  streamConnected,
   onToggleAutoRefresh,
   alerts,
   onSignOut,
 }: {
+  data: DashboardPayload
   query: string
   onQuery: (q: string) => void
   onExport: () => void
@@ -34,11 +38,13 @@ export function TopBar({
   onRefresh: () => void
   refreshing: boolean
   autoRefresh: boolean
+  streamConnected: boolean
   onToggleAutoRefresh: () => void
   alerts: DashboardAlert[]
   onSignOut: () => void
 }) {
   const { locale, setLocale, t } = useLocale()
+  const { hideEquity, toggleHideEquity } = usePrivacy()
   const { resolvedTheme, setTheme } = useTheme()
   const mounted = useSyncExternalStore(
     subscribeNoop,
@@ -47,6 +53,7 @@ export function TopBar({
   )
   const inputRef = useRef<HTMLInputElement>(null)
   const [mobileSearch, setMobileSearch] = useState(false)
+  const [calendarOpen, setCalendarOpen] = useState(false)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -68,6 +75,13 @@ export function TopBar({
   }
 
   const isDark = mounted ? resolvedTheme === "dark" : false
+  const latestMonthPnl = getLatestMonthPnl(data)
+  const monthBadge = hideEquity
+    ? "$••••"
+    : `${latestMonthPnl > 0 ? "+" : latestMonthPnl < 0 ? "-" : ""}$${Math.abs(latestMonthPnl).toLocaleString("en-US", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0,
+      })}`
 
   return (
     <header className="relative flex h-16 shrink-0 items-center justify-between gap-4 border-b border-(--as-line) bg-(--as-surface) px-6 max-md:gap-2 max-md:px-4">
@@ -86,7 +100,7 @@ export function TopBar({
           <label
             className={cn(
               controlClass,
-              "w-64 xl:w-72 min-w-0 cursor-text max-md:h-10 max-md:flex-1",
+              "w-56 xl:w-68 min-w-0 cursor-text max-md:h-10 max-md:flex-1",
               "focus-within:shadow-[0_0_0_2px_var(--as-accent-fg)]"
             )}
           >
@@ -151,6 +165,45 @@ export function TopBar({
           {query && <span aria-hidden className="absolute top-2 right-2 size-1.5 rounded-full bg-(--as-blue)" />}
         </button>
 
+        {/* Live Tracker Pill (low-latency SSE indicator) */}
+        <button
+          type="button"
+          onClick={onToggleAutoRefresh}
+          title={t.autoRefresh}
+          className={cn(
+            controlClass,
+            "hidden sm:inline-flex gap-1.5 px-2.5 text-xs",
+            autoRefresh && streamConnected ? "text-(--as-ink)" : "text-(--as-subtle)"
+          )}
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "size-1.5 rounded-full",
+              autoRefresh && streamConnected
+                ? "animate-pulse bg-(--as-green)"
+                : autoRefresh
+                  ? "bg-amber-500"
+                  : "bg-(--as-subtle)"
+            )}
+          />
+          <span className="as-mono font-medium">
+            {autoRefresh ? (data.syncLatencyMs ? `Live ${data.syncLatencyMs}ms` : "Live") : "Paused"}
+          </span>
+        </button>
+
+        {/* Hide / Show Equity Toggle */}
+        <button
+          type="button"
+          onClick={toggleHideEquity}
+          aria-label={hideEquity ? t.showEquity : t.hideEquity}
+          aria-pressed={hideEquity}
+          title={hideEquity ? t.showEquity : t.hideEquity}
+          className={cn(iconButtonClass, hideEquity && "bg-(--as-sunken) text-(--as-accent-fg)")}
+        >
+          {hideEquity ? <EyeOff className="size-4" strokeWidth={1.5} /> : <Eye className="size-4" strokeWidth={1.5} />}
+        </button>
+
         {/* Language Toggle EN / ID */}
         <div
           role="group"
@@ -185,7 +238,7 @@ export function TopBar({
           {isDark ? <Sun className="size-4" strokeWidth={1.5} /> : <Moon className="size-4" strokeWidth={1.5} />}
         </button>
 
-        {/* Live Sync */}
+        {/* Manual Sync */}
         <button
           type="button"
           onClick={onRefresh}
@@ -194,7 +247,7 @@ export function TopBar({
           className={cn(controlClass, "max-sm:w-10 max-sm:px-0 max-sm:justify-center")}
         >
           <RefreshCw className={cn("size-4", refreshing && "animate-spin text-(--as-accent-fg)")} strokeWidth={1.5} />
-          <span className="max-sm:sr-only">{refreshing ? t.syncing : t.refresh}</span>
+          <span className="max-xl:sr-only">{refreshing ? t.syncing : t.refresh}</span>
         </button>
 
         {/* Primary Export Button */}
@@ -211,10 +264,61 @@ export function TopBar({
           )}
         >
           <Download className="size-4" strokeWidth={1.5} />
-          <span className="max-sm:sr-only">{t.exportCsv}</span>
+          <span className="max-xl:sr-only">{t.exportCsv}</span>
         </button>
 
         <VRule className="max-md:hidden" />
+
+        {/* Extension-style PnL Calendar Toggle (Top-Right) */}
+        <AdaptivePopover
+          title={t.pnlCalendarTitle}
+          tooltip={t.pnlCalendarTitle}
+          open={calendarOpen}
+          onOpenChange={setCalendarOpen}
+          className="w-[460px] max-w-[calc(100vw-24px)] p-4"
+          trigger={
+            <button
+              type="button"
+              aria-label={t.pnlCalendarTitle}
+              aria-expanded={calendarOpen}
+              className={cn(
+                controlClass,
+                "gap-1.5 px-2.5 max-sm:w-10 max-sm:px-0 max-sm:justify-center",
+                calendarOpen && "bg-(--as-sunken) ring-1 ring-(--as-accent-fg)"
+              )}
+            >
+              <CalendarDays className="size-4 text-(--as-accent-fg)" strokeWidth={1.5} />
+              <span
+                className={cn(
+                  "as-mono text-xs font-medium max-sm:sr-only",
+                  hideEquity
+                    ? "text-(--as-ink)"
+                    : latestMonthPnl > 0.005
+                      ? "text-(--as-green)"
+                      : latestMonthPnl < -0.005
+                        ? "text-(--as-red)"
+                        : "text-(--as-ink)"
+                )}
+              >
+                {monthBadge}
+              </span>
+            </button>
+          }
+        >
+          {(phone) => (
+            <div className="flex flex-col gap-3">
+              {!phone && (
+                <div className="flex items-center justify-between border-b border-(--as-line) pb-2.5">
+                  <div>
+                    <p className="text-sm font-medium text-(--as-ink)">{t.pnlCalendarTitle}</p>
+                    <p className="text-[11px] text-(--as-subtle)">{t.pnlCalendarSub}</p>
+                  </div>
+                </div>
+              )}
+              <PnlCalendar data={data} />
+            </div>
+          )}
+        </AdaptivePopover>
 
         {/* Help & Settings */}
         <AdaptivePopover

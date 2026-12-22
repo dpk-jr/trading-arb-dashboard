@@ -13,11 +13,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import type { DashboardPayload, VenueId } from "@/lib/types"
-import { useLocale } from "./providers"
+import { useLocale, usePrivacy } from "./providers"
 import { popupClass, menuItemClass } from "./primitives"
 import type { NavSection } from "./sidebar"
 
-const fmtUsd = (n: number, signed = false) => {
+const MASKED_USD = "$••••"
+
+const fmtUsd = (n: number, signed = false, hidden = false) => {
+  if (hidden) return MASKED_USD
   const abs = Math.abs(n).toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
@@ -40,6 +43,7 @@ export function Overview({
   onJumpSection: (sec: NavSection) => void
 }) {
   const { t } = useLocale()
+  const { hideEquity } = usePrivacy()
 
   const accounts = selectedVenue === "all" ? data.accounts : data.accounts.filter((a) => a.venue === selectedVenue)
   const positions = selectedVenue === "all" ? data.positions : data.positions.filter((p) => p.venue === selectedVenue)
@@ -72,37 +76,37 @@ export function Overview({
     {
       id: "equity",
       title: t.kpiEquity,
-      value: fmtUsd(equity),
-      deltaText: fmtUsd(avail),
+      value: fmtUsd(equity, false, hideEquity),
+      deltaText: fmtUsd(avail, false, hideEquity),
       deltaTone: "neutral",
       subtext: t.kpiEquitySub,
       targetSection: "accounts",
-      breakdown: accounts.map((a) => [a.label, fmtUsd(a.equity)]),
+      breakdown: accounts.map((a) => [a.label, fmtUsd(a.equity, false, hideEquity)]),
     },
     {
       id: "pnl",
       title: t.kpiNetPnl,
-      value: fmtUsd(netPnl, true),
-      deltaText: fmtUsd(uPnl, true),
-      deltaTone: uPnl >= 0 ? "positive" : "negative",
-      subtext: `· ${fmtUsd(rPnl, true)} ${t.kpiNetPnlSub}`,
+      value: fmtUsd(netPnl, true, hideEquity),
+      deltaText: fmtUsd(uPnl, true, hideEquity),
+      deltaTone: hideEquity ? "neutral" : uPnl >= 0 ? "positive" : "negative",
+      subtext: `· ${fmtUsd(rPnl, true, hideEquity)} ${t.kpiNetPnlSub}`,
       targetSection: "trades",
       breakdown: [
-        ["Unrealized PnL", fmtUsd(uPnl, true)],
-        ["Realized PnL", fmtUsd(rPnl, true)],
+        ["Unrealized PnL", fmtUsd(uPnl, true, hideEquity)],
+        ["Realized PnL", fmtUsd(rPnl, true, hideEquity)],
       ],
     },
     {
       id: "exposure",
       title: t.kpiExposure,
-      value: fmtUsd(totalNtl),
+      value: fmtUsd(totalNtl, false, hideEquity),
       deltaText: `${positions.length} ${t.kpiExposureSub}`,
       deltaTone: "neutral",
-      subtext: `L ${fmtUsd(longNtl)} / S ${fmtUsd(shortNtl)}`,
+      subtext: `L ${fmtUsd(longNtl, false, hideEquity)} / S ${fmtUsd(shortNtl, false, hideEquity)}`,
       targetSection: "positions",
       breakdown: [
-        ["Long notional", fmtUsd(longNtl)],
-        ["Short notional", fmtUsd(shortNtl)],
+        ["Long notional", fmtUsd(longNtl, false, hideEquity)],
+        ["Short notional", fmtUsd(shortNtl, false, hideEquity)],
       ],
     },
     {
@@ -117,12 +121,6 @@ export function Overview({
     },
   ]
 
-  const updatedTime = new Date(data.generatedAt).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  })
-
   return (
     <section aria-labelledby="as-overview" className="flex flex-col gap-6 border-b border-(--as-line) bg-(--as-bg) px-6 py-6 max-md:px-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -135,7 +133,7 @@ export function Overview({
           </p>
         </div>
 
-        {/* Quiet Venue Health Pills (signature detail) */}
+        {/* Quiet Venue Health Pills */}
         <div className="flex flex-wrap items-center gap-2">
           {data.venueHealth.map((vh) => {
             const active = selectedVenue === vh.venue
@@ -165,9 +163,6 @@ export function Overview({
               </button>
             )
           })}
-          <span className="as-mono ml-1 hidden text-xs text-(--as-subtle) sm:inline">
-            {t.lastUpdated} {updatedTime}
-          </span>
         </div>
       </div>
 
@@ -237,7 +232,11 @@ export function Overview({
               <p
                 className={cn(
                   "as-geist tabular truncate text-[28px] leading-none font-medium tracking-[-0.02em]",
-                  card.id === "pnl" ? (netPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)") : "text-(--as-ink)"
+                  card.id === "pnl" && !hideEquity
+                    ? netPnl >= 0
+                      ? "text-(--as-green)"
+                      : "text-(--as-red)"
+                    : "text-(--as-ink)"
                 )}
               >
                 {card.value}

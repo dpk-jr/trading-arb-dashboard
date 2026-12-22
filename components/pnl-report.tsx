@@ -1,7 +1,6 @@
 "use client"
 
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
-import { Switch as SwitchPrimitive } from "@base-ui/react/switch"
 import { Calendar, ChevronDown } from "lucide-react"
 import { cn } from "@/lib/utils"
 import {
@@ -18,26 +17,27 @@ import {
   roll,
   scale,
   series,
-  toggle,
   type AxisApi,
   type ChartScale,
   type CrosshairApi,
   type SeriesApi,
 } from "@/lib/chart-motion"
 import type { DashboardPayload, PnlPoint } from "@/lib/types"
-import { useLocale } from "./providers"
-import { ColorChip, VRule, controlClass, menuItemClass, popupClass } from "./primitives"
+import { useLocale, usePrivacy } from "./providers"
+import { ColorChip, controlClass, menuItemClass, popupClass } from "./primitives"
 
-const EASE = "ease-[cubic-bezier(0.22,1,0.36,1)]"
 const VIEW_W = 920
 const VIEW_H = 300
 const PAD = { l: 64, r: 18, t: 18, b: 28 }
 const PLOT: [number, number, number, number] = [PAD.l, PAD.t, VIEW_W - PAD.r, VIEW_H - PAD.b]
 
 type Timeframe = "24H" | "7D" | "30D" | "90D"
-type MetricMode = "pnl" | "equity" | "dailyPnl"
+type MetricMode = "periodPnl" | "pnl" | "equity" | "dailyPnl"
 
-const fmtCurrency = (v: number, signed = false) => {
+const MASKED_USD = "$••••"
+
+const fmtCurrency = (v: number, signed = false, hidden = false) => {
+  if (hidden) return MASKED_USD
   const abs = Math.abs(v).toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
@@ -48,7 +48,8 @@ const fmtCurrency = (v: number, signed = false) => {
   return v > 0 ? `+${abs}` : v < 0 ? `-${abs}` : abs
 }
 
-const fmtAxisUsd = (v: number) => {
+const fmtAxisUsd = (v: number, hidden = false) => {
+  if (hidden) return MASKED_USD
   if (Math.abs(v) < 0.005) return "$0"
   const sign = v < 0 ? "-" : ""
   const abs = Math.abs(v)
@@ -74,46 +75,46 @@ function makeRow(label: string, value: string, toneClass?: string) {
 
 export function PnlReport({ data }: { data: DashboardPayload }) {
   const { locale, t } = useLocale()
+  const { hideEquity } = usePrivacy()
   const [timeframe, setTimeframe] = useState<Timeframe>("30D")
-  const [metric, setMetric] = useState<MetricMode>("pnl")
-  const [compare, setCompare] = useState(true)
+  const [metric, setMetric] = useState<MetricMode>("periodPnl")
   const [menuOpen, setMenuOpen] = useState(false)
 
   const points: PnlPoint[] = useMemo(() => data.pnlSeries[timeframe] ?? [], [data.pnlSeries, timeframe])
+  const basePnl = points[0]?.pnl ?? 0
+  const baseEquity = points[0]?.equity ?? 0
 
   const values = useMemo(
     () =>
       points.map((p) => {
         if (metric === "equity") return p.equity
         if (metric === "dailyPnl") return p.dailyPnl
-        return p.pnl
+        if (metric === "pnl") return p.pnl
+        return p.pnl - basePnl
       }),
-    [points, metric]
-  )
-
-  const compareValues = useMemo(
-    () =>
-      points.map((p) => {
-        if (metric === "equity") return p.equity
-        if (metric === "dailyPnl") return p.dailyPnl
-        return p.prevPnl
-      }),
-    [points, metric]
+    [points, metric, basePnl]
   )
 
   const latestValue = values.at(-1) ?? 0
   const firstValue = values[0] ?? 0
-  const periodDelta = metric === "dailyPnl" ? values.reduce((s, v) => s + v, 0) : latestValue - firstValue
+  const headlineValue =
+    metric === "dailyPnl" ? values.reduce((s, v) => s + v, 0) : latestValue
+  const equityReturnPct =
+    metric !== "dailyPnl" && baseEquity > 0
+      ? ((metric === "equity" ? latestValue - firstValue : latestValue - (metric === "pnl" ? basePnl : 0)) /
+          baseEquity) *
+        100
+      : null
+
+  const isNegative = metric !== "equity" && headlineValue < -0.005
 
   const svgRef = useRef<SVGSVGElement | null>(null)
   const yAxisRef = useRef<SVGGElement | null>(null)
   const xAxisRef = useRef<SVGGElement | null>(null)
   const areaRef = useRef<SVGPathElement | null>(null)
   const lineRef = useRef<SVGPathElement | null>(null)
-  const cmpRef = useRef<SVGPathElement | null>(null)
   const guideRef = useRef<SVGLineElement | null>(null)
   const dotRef = useRef<SVGCircleElement | null>(null)
-  const cmpDotRef = useRef<SVGCircleElement | null>(null)
   const tipRef = useRef<HTMLDivElement | null>(null)
   const rollRef = useRef<HTMLSpanElement | null>(null)
 
@@ -123,7 +124,6 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
     xa: AxisApi
     ya: AxisApi
     main: SeriesApi
-    cmp: SeriesApi
     ch: CrosshairApi
     lastMetric: MetricMode
   } | null>(null)
@@ -131,10 +131,9 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
   const liveRef = useRef({
     points,
     values,
-    compareValues,
     metric,
     timeframe,
-    showCompare: compare && metric === "pnl",
+    hideEquity,
     locale,
     t,
   })
@@ -145,13 +144,11 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
     const xg = xAxisRef.current
     const pathEl = lineRef.current
     const areaEl = areaRef.current
-    const cmpEl = cmpRef.current
     const guideEl = guideRef.current
     const dotEl = dotRef.current
-    const cmpDotEl = cmpDotRef.current
     const tipEl = tipRef.current
 
-    if (!svg || !yg || !xg || !pathEl || !areaEl || !cmpEl || !guideEl || !dotEl || !cmpDotEl || !tipEl) {
+    if (!svg || !yg || !xg || !pathEl || !areaEl || !guideEl || !dotEl || !tipEl) {
       return
     }
 
@@ -163,7 +160,7 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
       orient: "left",
       count: 5,
       grid: PLOT[2] - PLOT[0],
-      format: fmtAxisUsd,
+      format: (v) => fmtAxisUsd(v, liveRef.current.hideEquity),
       duration: 0,
     })
 
@@ -184,38 +181,31 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
       base: 0,
     })
 
-    const cmp = series(cmpEl, {
-      x: initX,
-      y: initY,
-      curve: "monotone",
-    })
-
     const ch = crosshair(svg, {
       count: 0,
       plot: PLOT,
       guide: guideEl,
-      dots: [dotEl, cmpDotEl],
+      dots: [dotEl],
       tip: tipEl,
       at(i) {
         const cur = ctrlRef.current
         const st = liveRef.current
         if (!cur || i < 0 || i >= st.points.length) return null
-        const px = cur.x(st.points[i].timestamp)
-        const py = cur.y(st.values[i] ?? 0)
-        const ys = st.showCompare ? [py, cur.y(st.compareValues[i] ?? 0)] : [py]
-        return { x: px, ys }
+        return {
+          x: cur.x(st.points[i].timestamp),
+          ys: [cur.y(st.values[i] ?? 0)],
+        }
       },
       render(i, tip) {
         const st = liveRef.current
         const pt = st.points[i]
         if (!pt) return
         const val = st.values[i] ?? 0
-        const prevVal = st.compareValues[i] ?? 0
 
         const header = document.createElement("div")
         header.className = "mb-1.5 border-b border-(--as-line) pb-1 text-[11px] font-medium text-(--as-muted)"
         header.textContent =
-          st.timeframe === "24H"
+          st.timeframe === "24H" || st.timeframe === "7D"
             ? new Date(pt.timestamp).toLocaleString(st.locale === "id" ? "id-ID" : "en-US", {
                 month: "short",
                 day: "numeric",
@@ -232,7 +222,9 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
             ? st.t.seriesEquity
             : st.metric === "dailyPnl"
               ? st.t.seriesDaily
-              : st.t.seriesPrimary
+              : st.metric === "pnl"
+                ? st.t.seriesPrimary
+                : st.t.seriesPeriod
 
         const tone =
           st.metric === "equity"
@@ -243,19 +235,25 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
                 ? "text-(--as-red)"
                 : "text-(--as-ink)"
 
-        rows.push(makeRow(primaryLabel, fmtCurrency(val, st.metric !== "equity"), tone))
+        rows.push(makeRow(primaryLabel, fmtCurrency(val, st.metric !== "equity", st.hideEquity), tone))
 
-        if (st.metric !== "dailyPnl") {
-          const dayTone = pt.dailyPnl > 0 ? "text-(--as-green)" : pt.dailyPnl < 0 ? "text-(--as-red)" : "text-(--as-muted)"
-          rows.push(makeRow(st.t.seriesDaily, fmtCurrency(pt.dailyPnl, true), dayTone))
+        if (st.metric !== "pnl") {
+          const cumTone = pt.pnl > 0 ? "text-(--as-green)" : pt.pnl < 0 ? "text-(--as-red)" : "text-(--as-muted)"
+          rows.push(makeRow(st.t.calCumPnl, fmtCurrency(pt.pnl, true, st.hideEquity), cumTone))
         }
 
-        if (st.showCompare) {
-          rows.push(makeRow(st.t.compareShort, fmtCurrency(prevVal, true), "text-(--as-muted)"))
+        if (st.metric !== "dailyPnl") {
+          const stepTone =
+            pt.dailyPnl > 0 ? "text-(--as-green)" : pt.dailyPnl < 0 ? "text-(--as-red)" : "text-(--as-muted)"
+          rows.push(makeRow(st.timeframe === "24H" || st.timeframe === "7D" ? "Δ Step" : st.t.seriesDaily, fmtCurrency(pt.dailyPnl, true, st.hideEquity), stepTone))
+        }
+
+        if (st.metric !== "equity") {
+          rows.push(makeRow(st.t.colEquity, fmtCurrency(pt.equity, false, st.hideEquity), "text-(--as-muted)"))
         }
 
         if (pt.volume > 0) {
-          rows.push(makeRow("Vol", fmtCurrency(pt.volume, false), "text-(--as-muted)"))
+          rows.push(makeRow("Vol", fmtCurrency(pt.volume, false, st.hideEquity), "text-(--as-muted)"))
         }
 
         tip.replaceChildren(...rows)
@@ -264,7 +262,7 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
         const st = liveRef.current
         const pt = st.points[i]
         if (!pt) return ""
-        return `${pt.fullDate}: ${fmtCurrency(st.values[i] ?? 0, st.metric !== "equity")}`
+        return `${pt.fullDate}: ${fmtCurrency(st.values[i] ?? 0, st.metric !== "equity", st.hideEquity)}`
       },
     })
 
@@ -274,15 +272,13 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
       xa,
       ya,
       main,
-      cmp,
       ch,
-      lastMetric: "pnl",
+      lastMetric: "periodPnl",
     }
 
     return () => {
       ch.destroy()
       main.destroy()
-      cmp.destroy()
       ctrlRef.current = null
     }
   }, [])
@@ -291,14 +287,12 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
     const cur = ctrlRef.current
     if (!cur) return
 
-    const showCmp = compare && metric === "pnl"
     liveRef.current = {
       points,
       values,
-      compareValues,
       metric,
       timeframe,
-      showCompare: showCmp,
+      hideEquity,
       locale,
       t,
     }
@@ -317,19 +311,17 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
       [PLOT[0], PLOT[2]]
     )
 
-    const allVals = showCmp ? [...values, ...compareValues] : values
     const metricChanged = cur.lastMetric !== metric
-    const nextDom = domain(allVals, {
+    const nextDom = domain(values, {
       current: metricChanged ? undefined : cur.y.domain,
       zero: metric !== "equity",
       count: 5,
-      keep: metric === "equity" ? 0.45 : 0.6,
-      pad: 0.06,
+      keep: metric === "equity" ? 0.35 : 0.55,
+      pad: 0.08,
     })
     const nextY = scale(nextDom, [PLOT[3], PLOT[1]])
 
     const primaryPairs: Array<[number, number]> = points.map((p, i) => [p.timestamp, values[i] ?? 0])
-    const comparePairs: Array<[number, number]> = points.map((p, i) => [p.timestamp, compareValues[i] ?? 0])
 
     cur.x = nextX
     cur.y = nextY
@@ -338,22 +330,13 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
     cur.ya.update(nextY)
     cur.xa.update(nextX)
     cur.main.update(primaryPairs, { x: nextX, y: nextY })
-    cur.cmp.update(comparePairs, { x: nextX, y: nextY })
-
-    if (cmpRef.current) {
-      toggle(cmpRef.current, showCmp)
-    }
-    if (cmpDotRef.current && !showCmp) {
-      cmpDotRef.current.style.opacity = "0"
-    }
-
     cur.ch.refresh()
-  }, [points, values, compareValues, metric, timeframe, compare, locale, t])
+  }, [points, values, metric, timeframe, hideEquity, locale, t])
 
   useLayoutEffect(() => {
     if (!rollRef.current) return
-    roll(rollRef.current, fmtCurrency(metric === "dailyPnl" ? periodDelta : latestValue, metric !== "equity"))
-  }, [latestValue, periodDelta, metric])
+    roll(rollRef.current, fmtCurrency(headlineValue, metric !== "equity", hideEquity))
+  }, [headlineValue, metric, hideEquity])
 
   const timeframes: { id: Timeframe; label: string }[] = [
     { id: "24H", label: t.period24h },
@@ -363,9 +346,15 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
   ]
 
   const metricLabel =
-    metric === "equity" ? t.seriesEquity : metric === "dailyPnl" ? t.seriesDaily : t.seriesPrimary
+    metric === "equity"
+      ? t.seriesEquity
+      : metric === "dailyPnl"
+        ? t.seriesDaily
+        : metric === "pnl"
+          ? t.seriesPrimary
+          : t.seriesPeriod
 
-  const showCompareLegend = metric === "pnl"
+  const strokeToken = isNegative ? "var(--as-red)" : "var(--as-accent-fg)"
 
   return (
     <section
@@ -378,29 +367,10 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
             <h2 id="as-pnl-report" className="text-base leading-6 font-medium whitespace-nowrap text-(--as-ink)">
               {t.chartTitle}
             </h2>
-            <div className="flex items-center gap-4">
-              <span className="flex items-center gap-2 text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted)">
-                <ColorChip color="var(--as-accent-fg)" className="size-2.5" />
-                {metricLabel}
-              </span>
-              {showCompareLegend && (
-                <button
-                  type="button"
-                  onClick={() => setCompare((v) => !v)}
-                  aria-pressed={compare}
-                  className={cn(
-                    "flex cursor-pointer items-center gap-2 rounded text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted) outline-none",
-                    "transition-opacity duration-150",
-                    EASE,
-                    !compare && "opacity-45",
-                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
-                  )}
-                >
-                  <ColorChip color="var(--as-subtle)" className="size-2.5" />
-                  {t.seriesCompare}
-                </button>
-              )}
-            </div>
+            <span className="flex items-center gap-2 text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted)">
+              <ColorChip color={strokeToken} className="size-2.5" />
+              {metricLabel}
+            </span>
           </div>
 
           <div className="flex items-baseline gap-2.5">
@@ -410,21 +380,24 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
                 "cm-roll as-mono text-2xl leading-8 font-semibold tracking-tight",
                 metric === "equity"
                   ? "text-(--as-ink)"
-                  : (metric === "dailyPnl" ? periodDelta : latestValue) >= 0
+                  : headlineValue >= 0
                     ? "text-(--as-green)"
                     : "text-(--as-red)"
               )}
             >
-              {fmtCurrency(metric === "dailyPnl" ? periodDelta : latestValue, metric !== "equity")}
+              {fmtCurrency(headlineValue, metric !== "equity", hideEquity)}
             </span>
-            {metric !== "dailyPnl" && points.length > 1 && (
+            {equityReturnPct !== null && points.length > 1 && (
               <span
                 className={cn(
-                  "as-mono text-xs font-medium",
-                  periodDelta >= 0 ? "text-(--as-green)" : "text-(--as-red)"
+                  "as-mono rounded px-1.5 py-0.5 text-xs font-medium",
+                  equityReturnPct >= 0
+                    ? "bg-(--as-green)/10 text-(--as-green)"
+                    : "bg-(--as-red)/10 text-(--as-red)"
                 )}
               >
-                {fmtCurrency(periodDelta, true)} ({timeframe})
+                {equityReturnPct >= 0 ? "+" : ""}
+                {equityReturnPct.toFixed(2)}% ({timeframe})
               </span>
             )}
           </div>
@@ -438,6 +411,7 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
           >
             {(
               [
+                ["periodPnl", t.metricPeriodPnl],
                 ["pnl", t.metricCumPnl],
                 ["equity", t.metricEquity],
                 ["dailyPnl", t.metricDailyPnl],
@@ -479,19 +453,6 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
               </DropdownMenuRadioGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-
-          {showCompareLegend && (
-            <>
-              <VRule className="max-md:hidden" />
-              <label className="flex cursor-pointer items-center gap-2 py-1">
-                <span className="text-xs leading-4 font-normal whitespace-nowrap text-(--as-muted)">
-                  <span className="max-xl:hidden">{t.compareToggle}</span>
-                  <span className="xl:hidden">{t.compareShort}</span>
-                </span>
-                <MinimalToggle checked={compare} onCheckedChange={setCompare} />
-              </label>
-            </>
-          )}
         </div>
       </div>
 
@@ -507,9 +468,9 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
           >
             <defs>
               <linearGradient id="as-pnl-area-grad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--as-accent-fg)" stopOpacity="0.16" />
-                <stop offset="75%" stopColor="var(--as-accent-fg)" stopOpacity="0.03" />
-                <stop offset="100%" stopColor="var(--as-accent-fg)" stopOpacity="0" />
+                <stop offset="0%" stopColor={strokeToken} stopOpacity="0.18" />
+                <stop offset="75%" stopColor={strokeToken} stopOpacity="0.03" />
+                <stop offset="100%" stopColor={strokeToken} stopOpacity="0" />
               </linearGradient>
             </defs>
 
@@ -517,41 +478,20 @@ export function PnlReport({ data }: { data: DashboardPayload }) {
             <g ref={xAxisRef} className="cm-axis" transform={`translate(0, ${PLOT[3]})`} />
 
             <path ref={areaRef} className="cm-area" />
-            <path ref={cmpRef} className="cm-ghost" />
-            <path ref={lineRef} className="cm-line" />
+            <path ref={lineRef} className="cm-line" style={{ stroke: strokeToken }} />
 
             <line ref={guideRef} className="cm-guide" y1={PLOT[1]} y2={PLOT[3]} />
-            <circle ref={cmpDotRef} className="cm-dot-ghost" r={3.5} style={{ opacity: 0 }} />
-            <circle ref={dotRef} className="cm-dot" r={4.5} style={{ opacity: 0 }} />
+            <circle
+              ref={dotRef}
+              className="cm-dot"
+              r={4.5}
+              style={{ opacity: 0, fill: strokeToken }}
+            />
           </svg>
 
           <div ref={tipRef} className="cm-tip" />
         </div>
       </div>
     </section>
-  )
-}
-
-function MinimalToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (v: boolean) => void }) {
-  return (
-    <SwitchPrimitive.Root
-      checked={checked}
-      onCheckedChange={(v) => onCheckedChange(v)}
-      className={cn(
-        "relative h-5 w-9 shrink-0 cursor-pointer overflow-hidden rounded-full outline-none",
-        "transition-colors duration-150",
-        EASE,
-        "bg-(--as-sunken) shadow-(--as-shadow-control)",
-        "data-checked:bg-(--as-blue)",
-        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
-      )}
-    >
-      <SwitchPrimitive.Thumb
-        className={cn(
-          "absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow-xs transition-transform duration-150 data-checked:translate-x-4",
-          EASE
-        )}
-      />
-    </SwitchPrimitive.Root>
   )
 }

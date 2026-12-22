@@ -14,7 +14,50 @@ import type {
 } from "./types"
 import { MONITORED_ACCOUNTS, VENUE_META } from "./venues"
 
-const TIMEOUT_MS = 7500
+const TIMEOUT_MS = 4500
+
+type CachedMapEntry = { ts: number; rawTs: number; pnl: number; equity: number; volume?: number }
+const lighterPnlCache = new Map<
+  VenueId,
+  {
+    daily: Array<Map<string, CachedMapEntry & { volume: number }>>
+    hourly: Array<Map<string, CachedMapEntry & { volume: number }>>
+  }
+>()
+const lighterTradesCache = new Map<VenueId, TradeRow[]>()
+const lighterRealizedCache = new Map<string, number>()
+
+const arcusPnlCache = new Map<
+  VenueId,
+  {
+    daily: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>>
+    hourly: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>>
+  }
+>()
+const arcusTradesCache = new Map<VenueId, TradeRow[]>()
+
+let txflowMetaCache: {
+  at: number
+  universe: Array<{ name: string; index: number; haltTrading?: boolean }>
+} | null = null
+
+function mergeTradesById(recent: TradeRow[], historical: TradeRow[]): TradeRow[] {
+  const seen = new Set<string>()
+  const merged: TradeRow[] = []
+  for (const t of recent) {
+    if (!seen.has(t.id)) {
+      seen.add(t.id)
+      merged.push(t)
+    }
+  }
+  for (const t of historical) {
+    if (!seen.has(t.id)) {
+      seen.add(t.id)
+      merged.push(t)
+    }
+  }
+  return merged
+}
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<{ data: T; latencyMs: number }> {
   const started = Date.now()
@@ -136,16 +179,17 @@ type LighterFundingRate = {
 async function fetchLighterVenue(
   venue: "lighter-core" | "lighter-rh",
   baseUrl: string,
-  configs: AccountConfig[]
+  configs: AccountConfig[],
+  fast = false
 ) {
   const venueLabel = VENUE_META[venue].label
   const started = Date.now()
 
   const accounts: AccountSummary[] = []
   const positions: PositionRow[] = []
-  const trades: TradeRow[] = []
-  const perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
-  const perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
+  let trades: TradeRow[] = []
+  let perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
+  let perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
   const marketLegs: ArbitrageLeg[] = []
 
   const errors: string[] = []
@@ -270,18 +314,18 @@ async function fetchLighterVenue(
 
   const now = Date.now()
   const since90d = now - 90 * 86400 * 1000
-  const day48hAgo = now - 50 * 3600 * 1000
+  const hour7dAgo = now - 172 * 3600 * 1000
+  const useFastCache = fast && lighterPnlCache.has(venue)
 
-  async function fetchLighterTrades90d(cfg: AccountConfig, accountIndex: number) {
+  async function fetchLighterTrades(cfg: AccountConfig, accountIndex: number, maxPages: number, limit: number) {
     let cursor = ""
     let pages = 0
-    const MAX_PAGES = 12
-    while (pages < MAX_PAGES) {
+    while (pages < maxPages) {
       const qs = new URLSearchParams({
         account_index: String(accountIndex),
         sort_by: "timestamp",
         sort_dir: "desc",
-        limit: "100",
+        limit: String(limit),
       })
       if (cursor) qs.set("cursor", cursor)
       const { data } = await fetchJson<{ trades?: LighterTradeRaw[]; next_cursor?: string }>(
@@ -319,70 +363,99 @@ async function fetchLighterVenue(
           txHash: t.tx_hash,
         })
       }
-      if (!data.next_cursor || rows.length < 100 || oldestInPage < since90d) break
+      if (!data.next_cursor || rows.length < limit || oldestInPage < since90d) break
       cursor = data.next_cursor
     }
   }
 
-  await Promise.allSettled(
-    subaccountTasks.flatMap(({ cfg, raw }) => {
-      const acctDailyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
-      const acctHourlyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
-      perAccountDailyMaps.push(acctDailyMap)
-      perAccountHourlyMaps.push(acctHourlyMap)
+  if (useFastCache) {
+    await Promise.allSettled(
+      subaccountTasks.map(({ cfg, raw }) => {
+        const acct = accounts.find((a) => a.accountIndex === raw.index && a.address === cfg.address)
+        const cachedRealized = lighterRealizedCache.get(`${venue}-${cfg.address}-${raw.index}`)
+        if (acct && acct.realizedPnl === 0 && cachedRealized !== undefined) {
+          acct.realizedPnl = cachedRealized
+        }
+        return fetchLighterTrades(cfg, raw.index, 1, 25)
+      })
+    )
+    const cachedPnl = lighterPnlCache.get(venue)
+    if (cachedPnl) {
+      perAccountDailyMaps = cachedPnl.daily
+      perAccountHourlyMaps = cachedPnl.hourly
+    }
+    const prevTrades = lighterTradesCache.get(venue)
+    if (prevTrades) {
+      trades = mergeTradesById(trades, prevTrades)
+    }
+  } else {
+    await Promise.allSettled(
+      subaccountTasks.flatMap(({ cfg, raw }) => {
+        const acctDailyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
+        const acctHourlyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
+        perAccountDailyMaps.push(acctDailyMap)
+        perAccountHourlyMaps.push(acctHourlyMap)
 
-      return [
-        fetchJson<{ pnl?: LighterPnlRaw[] }>(
-          `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1d&start_timestamp=0&end_timestamp=${now}&count_back=185`
-        ).then(({ data }) => {
-          for (const pt of data.pnl ?? []) {
-            const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
-            const dayKey = new Date(tsMs).toISOString().slice(0, 10)
-            const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
-            const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
-            const prev = acctDailyMap.get(dayKey)
-            if (!prev || tsMs >= prev.rawTs) {
-              acctDailyMap.set(dayKey, {
-                ts: new Date(dayKey + "T00:00:00Z").getTime(),
-                rawTs: tsMs,
-                pnl: pnlVal,
-                equity: eqVal,
-                volume: num(pt.volume),
-              })
+        return [
+          fetchJson<{ pnl?: LighterPnlRaw[] }>(
+            `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1d&start_timestamp=0&end_timestamp=${now}&count_back=185`
+          ).then(({ data }) => {
+            for (const pt of data.pnl ?? []) {
+              const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
+              const dayKey = new Date(tsMs).toISOString().slice(0, 10)
+              const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
+              const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
+              const prev = acctDailyMap.get(dayKey)
+              if (!prev || tsMs >= prev.rawTs) {
+                acctDailyMap.set(dayKey, {
+                  ts: new Date(dayKey + "T00:00:00Z").getTime(),
+                  rawTs: tsMs,
+                  pnl: pnlVal,
+                  equity: eqVal,
+                  volume: num(pt.volume),
+                })
+              }
             }
-          }
-          const latest = Array.from(acctDailyMap.values()).sort((a, b) => a.ts - b.ts).at(-1)
-          if (latest) {
-            const acct = accounts.find((a) => a.accountIndex === raw.index && a.address === cfg.address)
-            if (acct && acct.realizedPnl === 0) {
-              acct.realizedPnl = latest.pnl
+            const latest = Array.from(acctDailyMap.values()).sort((a, b) => a.ts - b.ts).at(-1)
+            if (latest) {
+              lighterRealizedCache.set(`${venue}-${cfg.address}-${raw.index}`, latest.pnl)
+              const acct = accounts.find((a) => a.accountIndex === raw.index && a.address === cfg.address)
+              if (acct && acct.realizedPnl === 0) {
+                acct.realizedPnl = latest.pnl
+              }
             }
-          }
-        }),
-        fetchJson<{ pnl?: LighterPnlRaw[] }>(
-          `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1h&start_timestamp=${day48hAgo}&end_timestamp=${now}&count_back=50`
-        ).then(({ data }) => {
-          for (const pt of data.pnl ?? []) {
-            const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
-            const hourKey = new Date(tsMs).toISOString().slice(0, 13)
-            const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
-            const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
-            const prev = acctHourlyMap.get(hourKey)
-            if (!prev || tsMs >= prev.rawTs) {
-              acctHourlyMap.set(hourKey, {
-                ts: new Date(hourKey + ":00:00Z").getTime(),
-                rawTs: tsMs,
-                pnl: pnlVal,
-                equity: eqVal,
-                volume: num(pt.volume),
-              })
+          }),
+          fetchJson<{ pnl?: LighterPnlRaw[] }>(
+            `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1h&start_timestamp=${hour7dAgo}&end_timestamp=${now}&count_back=172`
+          ).then(({ data }) => {
+            for (const pt of data.pnl ?? []) {
+              const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
+              const hourKey = new Date(tsMs).toISOString().slice(0, 13)
+              const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
+              const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
+              const prev = acctHourlyMap.get(hourKey)
+              if (!prev || tsMs >= prev.rawTs) {
+                acctHourlyMap.set(hourKey, {
+                  ts: new Date(hourKey + ":00:00Z").getTime(),
+                  rawTs: tsMs,
+                  pnl: pnlVal,
+                  equity: eqVal,
+                  volume: num(pt.volume),
+                })
+              }
             }
-          }
-        }),
-        fetchLighterTrades90d(cfg, raw.index),
-      ]
-    })
-  )
+          }),
+          fetchLighterTrades(cfg, raw.index, 12, 100),
+        ]
+      })
+    )
+    if (perAccountDailyMaps.length > 0 || perAccountHourlyMaps.length > 0) {
+      lighterPnlCache.set(venue, { daily: perAccountDailyMaps, hourly: perAccountHourlyMaps })
+    }
+    if (trades.length > 0) {
+      lighterTradesCache.set(venue, trades)
+    }
+  }
 
   const health: VenueHealth = {
     venue,
@@ -479,7 +552,7 @@ async function txflowPost<T>(body: Record<string, unknown>) {
   })
 }
 
-async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<string>) {
+async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<string>, fast = false) {
   const venue: VenueId = "txflow"
   const venueLabel = VENUE_META[venue].label
   const started = Date.now()
@@ -490,11 +563,55 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
   const marketLegs: ArbitrageLeg[] = []
   const errors: string[] = []
 
-  const [metaRes, ...acctBundles] = await Promise.all([
-    txflowPost<TxFlowMeta>({ type: "perpMeta" }).then(
-      (r) => ({ ok: true as const, data: r.data }),
-      (e) => ({ ok: false as const, err: e })
-    ),
+  const now = Date.now()
+  const fetchAssetCtxLegs = async (universe: Array<{ name: string; index: number; haltTrading?: boolean }>) => {
+    const active = universe.filter((u) => !u.haltTrading)
+    const prioritized = active
+      .filter((u) => targetSymbols.has(normalizeSymbol(u.name)) || ["BTC-USDC", "ETH-USDC", "SOL-USDC", "ARB-USDC"].includes(u.name))
+      .slice(0, 14)
+
+    const ctxResults = await Promise.allSettled(
+      prioritized.map((u) =>
+        txflowPost<TxFlowAssetCtx>({ type: "activeAssetCtx", coin: String(u.index) }).then((r) => ({
+          symbol: normalizeSymbol(u.name),
+          ctx: r.data.data,
+        }))
+      )
+    )
+    const out: ArbitrageLeg[] = []
+    for (const cr of ctxResults) {
+      if (cr.status !== "fulfilled") continue
+      const d = cr.value.ctx
+      const mark = num(d?.nodeCtx?.markPx ?? d?.markPx)
+      const oracle = num(d?.nodeCtx?.oraclePx ?? d?.oraclePx, mark)
+      if (mark <= 0) continue
+      const rawFunding = num(d?.nodeCtx?.funding)
+      out.push({
+        venue,
+        venueLabel,
+        symbol: cr.value.symbol,
+        markPrice: mark,
+        oraclePrice: oracle,
+        fundingRate8h: rawFunding,
+        volume24h: num(d?.dayNtlVlm),
+      })
+    }
+    return out
+  }
+
+  const hasFreshMeta = fast && txflowMetaCache && now - txflowMetaCache.at < 300_000
+  const metaCtxPromise: Promise<ArbitrageLeg[]> = hasFreshMeta && txflowMetaCache
+    ? fetchAssetCtxLegs(txflowMetaCache.universe)
+    : txflowPost<TxFlowMeta>({ type: "perpMeta" })
+        .then((r) => {
+          const uni = r.data.data?.universe ?? []
+          txflowMetaCache = { at: Date.now(), universe: uni }
+          return fetchAssetCtxLegs(uni)
+        })
+        .catch(() => [])
+
+  const [ctxLegs, ...acctBundles] = await Promise.all([
+    metaCtxPromise,
     ...configs.map(async (cfg) => {
       const [chRes, fillsRes] = await Promise.allSettled([
         txflowPost<TxFlowClearinghouse>({ type: "clearinghouseState", user: cfg.address }),
@@ -604,39 +721,9 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
     }
   }
 
-  // Fetch activeAssetCtx for overlapping symbols (cap at 14 to stay fast)
-  if (metaRes.ok) {
-    const universe = (metaRes.data.data?.universe ?? []).filter((u) => !u.haltTrading)
-    const prioritized = universe
-      .filter((u) => targetSymbols.has(normalizeSymbol(u.name)) || ["BTC-USDC", "ETH-USDC", "SOL-USDC", "ARB-USDC"].includes(u.name))
-      .slice(0, 14)
-
-    const ctxResults = await Promise.allSettled(
-      prioritized.map((u) =>
-        txflowPost<TxFlowAssetCtx>({ type: "activeAssetCtx", coin: String(u.index) }).then((r) => ({
-          symbol: normalizeSymbol(u.name),
-          ctx: r.data.data,
-        }))
-      )
-    )
-    for (const cr of ctxResults) {
-      if (cr.status !== "fulfilled") continue
-      const d = cr.value.ctx
-      const mark = num(d?.nodeCtx?.markPx ?? d?.markPx)
-      const oracle = num(d?.nodeCtx?.oraclePx ?? d?.oraclePx, mark)
-      if (mark <= 0) continue
-      // TxFlow funding is hourly or 8h; nodeCtx.funding is rate per interval (scale conservatively to 8h)
-      const rawFunding = num(d?.nodeCtx?.funding)
-      marketLegs.push({
-        venue,
-        venueLabel,
-        symbol: cr.value.symbol,
-        markPrice: mark,
-        oraclePrice: oracle,
-        fundingRate8h: rawFunding,
-        volume24h: num(d?.dayNtlVlm),
-      })
-    }
+  // Market legs already fetched in parallel above when cached or after perpMeta
+  for (const leg of ctxLegs) {
+    marketLegs.push(leg)
   }
 
   const health: VenueHealth = {
@@ -715,19 +802,20 @@ type ArcusMarketRaw = {
   volume24hNotional?: string
 }
 
-async function fetchArcusVenue(configs: AccountConfig[]) {
+async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
   const venue: VenueId = "arcus"
   const venueLabel = VENUE_META[venue].label
   const started = Date.now()
 
   const accounts: AccountSummary[] = []
   const positions: PositionRow[] = []
-  const trades: TradeRow[] = []
-  const perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>> = []
-  const perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>> = []
+  let trades: TradeRow[] = []
+  let perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>> = []
+  let perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>> = []
   const marketLegs: ArbitrageLeg[] = []
   const errors: string[] = []
 
+  const useCachedPort = fast && arcusPnlCache.has(venue)
   const since90d = Date.now() - 90 * 86400 * 1000
 
   const [mktRes, ...acctBundles] = await Promise.all([
@@ -736,10 +824,25 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
       (e) => ({ ok: false as const, err: e })
     ),
     ...configs.map(async (cfg) => {
-      const [accRes, fillsRes, portRes] = await Promise.allSettled([
-        fetchJson<ArcusAccountRaw>(`https://api.arcus.xyz/v1/account?address=${cfg.address}`),
-        fetchJson<{ fills?: ArcusFillRaw[] }>(`https://api.arcus.xyz/v1/fills?address=${cfg.address}&from=${since90d * 1000}&limit=200`),
-        fetchJson<ArcusPortfolioRaw>(`https://api.arcus.xyz/v1/portfolio?address=${cfg.address}`),
+      const [accRes, fillsRes, portRes] = await Promise.all([
+        fetchJson<ArcusAccountRaw>(`https://api.arcus.xyz/v1/account?address=${cfg.address}`).then(
+          (v) => ({ status: "fulfilled" as const, value: v }),
+          (r) => ({ status: "rejected" as const, reason: r })
+        ),
+        fetchJson<{ fills?: ArcusFillRaw[] }>(
+          useCachedPort
+            ? `https://api.arcus.xyz/v1/fills?address=${cfg.address}&limit=25`
+            : `https://api.arcus.xyz/v1/fills?address=${cfg.address}&from=${since90d * 1000}&limit=200`
+        ).then(
+          (v) => ({ status: "fulfilled" as const, value: v }),
+          (r) => ({ status: "rejected" as const, reason: r })
+        ),
+        useCachedPort
+          ? Promise.resolve({ status: "skipped" as const })
+          : fetchJson<ArcusPortfolioRaw>(`https://api.arcus.xyz/v1/portfolio?address=${cfg.address}`).then(
+              (v) => ({ status: "fulfilled" as const, value: v }),
+              (r) => ({ status: "rejected" as const, reason: r })
+            ),
       ])
       return { cfg, accRes, fillsRes, portRes }
     }),
@@ -816,12 +919,13 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
           }
         }
       }
-      const totalDay = seriesMap.get("totalDay")
-      if (totalDay?.accountEquityHistory) {
+      for (const bucketKey of ["totalWeek", "totalDay"] as const) {
+        const bucket = seriesMap.get(bucketKey)
+        if (!bucket?.accountEquityHistory) continue
         const pnlLookup = new Map<number, number>(
-          (totalDay.pnlHistory ?? []).map(([ts, v]) => [ts, num(v)])
+          (bucket.pnlHistory ?? []).map(([ts, v]) => [ts, num(v)])
         )
-        for (const [tsRaw, eqStr] of totalDay.accountEquityHistory) {
+        for (const [tsRaw, eqStr] of bucket.accountEquityHistory) {
           const tsMs = tsRaw > 1e14 ? Math.floor(tsRaw / 1000) : tsRaw
           const hourKey = new Date(tsMs).toISOString().slice(0, 13)
           const prev = acctHourlyMap.get(hourKey)
@@ -905,6 +1009,25 @@ async function fetchArcusVenue(configs: AccountConfig[]) {
       })
     } else {
       errors.push(`${cfg.shortAddress}: ${accRes.reason?.message ?? "error"}`)
+    }
+  }
+
+  if (useCachedPort) {
+    const cachedPnl = arcusPnlCache.get(venue)
+    if (cachedPnl) {
+      perAccountDailyMaps = cachedPnl.daily
+      perAccountHourlyMaps = cachedPnl.hourly
+    }
+    const prevTrades = arcusTradesCache.get(venue)
+    if (prevTrades) {
+      trades = mergeTradesById(trades, prevTrades)
+    }
+  } else {
+    if (perAccountDailyMaps.length > 0 || perAccountHourlyMaps.length > 0) {
+      arcusPnlCache.set(venue, { daily: perAccountDailyMaps, hourly: perAccountHourlyMaps })
+    }
+    if (trades.length > 0) {
+      arcusTradesCache.set(venue, trades)
     }
   }
 
@@ -1075,28 +1198,69 @@ function mergePnlTimeline(
   })
 }
 
+function alignSeriesTail(pts: PnlPoint[], liveEquity: number, liveNetPnl: number): PnlPoint[] {
+  if (pts.length === 0) return pts
+  const last = pts[pts.length - 1]
+  const eqShift = liveEquity - last.equity
+  const pnlShift = liveNetPnl - last.pnl
+  return pts.map((p, idx) => {
+    const nextPnl = p.pnl + pnlShift
+    const nextPrev = p.prevPnl + pnlShift
+    const nextEq = Math.max(0, p.equity + eqShift)
+    const nextDaily = idx === pts.length - 1 && idx > 0 ? nextPnl - (pts[idx - 1].pnl + pnlShift) : p.dailyPnl
+    return { ...p, equity: nextEq, pnl: nextPnl, prevPnl: nextPrev, dailyPnl: nextDaily }
+  })
+}
+
+const DEFAULT_OVERLAP_SYMBOLS = new Set([
+  "BTC",
+  "ETH",
+  "SOL",
+  "ARB",
+  "HYPE",
+  "SUI",
+  "DOGE",
+  "AVAX",
+  "LINK",
+  "XRP",
+  "OP",
+  "LTC",
+  "AAVE",
+  "PAXG",
+])
+let cachedOverlapSymbols = new Set<string>(DEFAULT_OVERLAP_SYMBOLS)
+let lastFullHistoryAt = 0
+const HISTORY_CACHE_TTL_MS = 60_000
+
 /* ------------------------------------------------------------------ Main Aggregator */
 
-export async function buildDashboardPayload(): Promise<DashboardPayload> {
+export async function buildDashboardPayload(opts?: { fast?: boolean }): Promise<DashboardPayload> {
+  const started = Date.now()
+  const now = started
+  const useFast = Boolean(opts?.fast && now - lastFullHistoryAt < HISTORY_CACHE_TTL_MS && lighterPnlCache.size >= 2 && arcusPnlCache.size >= 1)
+
   const coreAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "lighter-core")
   const rhAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "lighter-rh")
   const txflowAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "txflow")
   const arcusAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "arcus")
 
-  // First kick off Lighter Core, Lighter RH, and Arcus in parallel
-  const [coreRes, rhRes, arcusRes] = await Promise.all([
-    fetchLighterVenue("lighter-core", "https://mainnet.zklighter.elliot.ai", coreAccounts),
-    fetchLighterVenue("lighter-rh", "https://api.rh.lighter.xyz", rhAccounts),
-    fetchArcusVenue(arcusAccounts),
+  // Kick off all 4 venues simultaneously in parallel for minimal venue-to-dashboard latency
+  const [coreRes, rhRes, arcusRes, txflowRes] = await Promise.all([
+    fetchLighterVenue("lighter-core", "https://mainnet.zklighter.elliot.ai", coreAccounts, useFast),
+    fetchLighterVenue("lighter-rh", "https://api.rh.lighter.xyz", rhAccounts, useFast),
+    fetchArcusVenue(arcusAccounts, useFast),
+    fetchTxFlowVenue(txflowAccounts, cachedOverlapSymbols, useFast),
   ])
 
-  // Build overlapping symbol set for TxFlow activeAssetCtx lookup
-  const targetSymbols = new Set<string>()
-  for (const leg of [...coreRes.marketLegs, ...rhRes.marketLegs, ...arcusRes.marketLegs]) {
-    targetSymbols.add(leg.symbol)
+  if (!useFast) {
+    lastFullHistoryAt = Date.now()
   }
 
-  const txflowRes = await fetchTxFlowVenue(txflowAccounts, targetSymbols)
+  const discovered = new Set<string>(DEFAULT_OVERLAP_SYMBOLS)
+  for (const leg of [...coreRes.marketLegs, ...rhRes.marketLegs, ...arcusRes.marketLegs]) {
+    discovered.add(leg.symbol)
+  }
+  cachedOverlapSymbols = discovered
 
   const venueHealth = [coreRes.health, rhRes.health, txflowRes.health, arcusRes.health]
   const accounts = [...coreRes.accounts, ...rhRes.accounts, ...txflowRes.accounts, ...arcusRes.accounts]
@@ -1140,10 +1304,10 @@ export async function buildDashboardPayload(): Promise<DashboardPayload> {
   ]
 
   const pnlSeries = {
-    "24H": mergePnlTimeline(hourlyMaps, 24, true, totalEquity, netPnl),
-    "7D": mergePnlTimeline(dailyMaps, 7, false, totalEquity, netPnl),
-    "30D": mergePnlTimeline(dailyMaps, 30, false, totalEquity, netPnl),
-    "90D": mergePnlTimeline(dailyMaps, 90, false, totalEquity, netPnl),
+    "24H": alignSeriesTail(mergePnlTimeline(hourlyMaps, 24, true, totalEquity, netPnl), totalEquity, netPnl),
+    "7D": alignSeriesTail(mergePnlTimeline(hourlyMaps, 168, true, totalEquity, netPnl), totalEquity, netPnl),
+    "30D": alignSeriesTail(mergePnlTimeline(dailyMaps, 30, false, totalEquity, netPnl), totalEquity, netPnl),
+    "90D": alignSeriesTail(mergePnlTimeline(dailyMaps, 90, false, totalEquity, netPnl), totalEquity, netPnl),
   }
 
   const calendarPoints = mergePnlTimeline(dailyMaps, 185, false, totalEquity, netPnl)
@@ -1198,6 +1362,7 @@ export async function buildDashboardPayload(): Promise<DashboardPayload> {
 
   return {
     generatedAt: Date.now(),
+    syncLatencyMs: Date.now() - started,
     summary: {
       totalEquity,
       totalCollateral,

@@ -11,7 +11,6 @@ import { Sidebar, type NavSection } from "./sidebar"
 import { TopBar } from "./top-bar"
 import { Overview } from "./overview"
 import { PnlReport } from "./pnl-report"
-import { PnlCalendar } from "./pnl-calendar"
 import { DeskMonitor, type MonitorTab } from "./desk-monitor"
 
 const EMPTY_PAYLOAD: DashboardPayload = {
@@ -55,6 +54,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   const [loading, setLoading] = useState(!initialData)
   const [refreshing, setRefreshing] = useState(false)
   const [autoRefresh, setAutoRefresh] = useState(true)
+  const [streamConnected, setStreamConnected] = useState(false)
 
   const [activeNav, setActiveNav] = useState<NavSection>("overview")
   const [activeTab, setActiveTab] = useState<MonitorTab>("positions")
@@ -134,13 +134,77 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     }
   }, [initialData, router])
 
+  // Real-time SSE live tracker (~1.5s ticks, pauses automatically when tab is hidden)
   useEffect(() => {
     if (!autoRefresh) return
-    const timer = window.setInterval(() => {
-      fetchLive(false)
-    }, 30000)
-    return () => window.clearInterval(timer)
-  }, [autoRefresh, fetchLive])
+
+    let es: EventSource | null = null
+    let closed = false
+
+    const connect = () => {
+      if (closed || document.visibilityState === "hidden") return
+      es?.close()
+      const source = new EventSource("/api/stream")
+      es = source
+      source.onopen = () => {
+        if (!closed) setStreamConnected(true)
+      }
+      source.addEventListener("full", (ev) => {
+        if (closed) return
+        try {
+          const json = JSON.parse((ev as MessageEvent).data) as DashboardPayload
+          setData(json)
+          setLoading(false)
+          setStreamConnected(true)
+        } catch {}
+      })
+      source.addEventListener("patch", (ev) => {
+        if (closed) return
+        try {
+          const patch = JSON.parse((ev as MessageEvent).data) as DashboardPayload
+          setData((prev) => {
+            const seen = new Set<string>()
+            const mergedTrades = [...patch.trades, ...prev.trades].filter((tr) => {
+              if (seen.has(tr.id)) return false
+              seen.add(tr.id)
+              return true
+            })
+            mergedTrades.sort((a, b) => b.timestamp - a.timestamp)
+            return {
+              ...patch,
+              trades: mergedTrades,
+              dailyCalendar: prev.dailyCalendar.length > 0 ? prev.dailyCalendar : patch.dailyCalendar,
+            }
+          })
+          setLoading(false)
+          setStreamConnected(true)
+        } catch {}
+      })
+      source.onerror = () => {
+        if (!closed) setStreamConnected(false)
+      }
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        es?.close()
+        es = null
+        setStreamConnected(false)
+      } else {
+        connect()
+      }
+    }
+
+    connect()
+    document.addEventListener("visibilitychange", onVisibility)
+
+    return () => {
+      closed = true
+      setStreamConnected(false)
+      es?.close()
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
+  }, [autoRefresh])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -309,6 +373,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
       <div inert={mobileOpen} className="flex h-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
         <div className="sticky top-0 z-10">
           <TopBar
+            data={data}
             query={query}
             onQuery={setQuery}
             onExport={onExport}
@@ -316,6 +381,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             onRefresh={() => fetchLive(true)}
             refreshing={refreshing || loading}
             autoRefresh={autoRefresh}
+            streamConnected={streamConnected}
             onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
             alerts={data.alerts}
             onSignOut={handleSignOut}
@@ -329,7 +395,6 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             onJumpSection={handleNavigate}
           />
           <PnlReport data={data} />
-          <PnlCalendar data={data} />
           <DeskMonitor
             generatedAt={data.generatedAt}
             activeTab={activeTab}

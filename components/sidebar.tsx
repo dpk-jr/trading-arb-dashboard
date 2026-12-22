@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, type ReactNode } from "react"
 import {
-  Activity,
   ArrowLeftRight,
   ChevronRight,
   ChevronsUpDown,
@@ -27,7 +26,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { PINNED_STRATEGIES, VENUE_META } from "@/lib/venues"
 import type { AccountSummary, VenueHealth, VenueId } from "@/lib/types"
-import { useLocale } from "./providers"
+import { useLocale, usePrivacy } from "./providers"
 import { popupClass } from "./primitives"
 
 const MOVE = "duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-data-instant/sb:transition-none"
@@ -91,6 +90,7 @@ export function Sidebar({
   onSignOut,
 }: SidebarProps) {
   const { t } = useLocale()
+  const { hideEquity } = usePrivacy()
   const toggleRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -112,7 +112,6 @@ export function Sidebar({
 
   const venues: VenueId[] = ["lighter-core", "lighter-rh", "txflow", "arcus"]
   const healthMap = new Map(venueHealth.map((v) => [v.venue, v]))
-  const liveCount = venueHealth.filter((v) => v.status === "live").length
 
   const uniqueWallets = accounts.filter(
     (acc, idx, arr) => arr.findIndex((x) => x.venue === acc.venue && x.address.toLowerCase() === acc.address.toLowerCase()) === idx
@@ -295,21 +294,23 @@ export function Sidebar({
             >
               <span className="flex min-w-0 flex-1 items-center gap-2.5">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-(--as-sunken) text-(--as-muted)">
-                  <Activity className="size-4" strokeWidth={1.5} />
+                  <Wallet className="size-4" strokeWidth={1.5} />
                 </span>
                 <span className={cn("flex min-w-0 flex-col justify-center gap-1 leading-none whitespace-nowrap", FADE)}>
                   <span className="text-sm font-medium text-(--as-ink)">
-                    {liveCount}/{venues.length} {t.live}
+                    {t.kpiEquity}
                   </span>
                   <span className="as-mono text-xs text-(--as-subtle)">
-                    ${totalEquity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {hideEquity
+                      ? "$••••"
+                      : `$${totalEquity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </span>
                 </span>
               </span>
               <ChevronsUpDown className={cn("size-4 shrink-0 text-(--as-subtle)", FADE)} strokeWidth={1.5} />
             </TooltipTrigger>
             <TooltipContent side="right" sideOffset={10} className="as-popup">
-              {liveCount}/{venues.length} {t.live} · ${totalEquity.toFixed(2)}
+              {hideEquity ? "$••••" : `$${totalEquity.toFixed(2)}`}
             </TooltipContent>
           </Tooltip>
           <DropdownMenuContent side="top" align="start" sideOffset={8} className={cn(popupClass, "w-56")}>

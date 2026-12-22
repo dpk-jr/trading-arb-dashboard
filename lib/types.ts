@@ -138,6 +138,7 @@ export type DashboardAlert = {
 
 export type DashboardPayload = {
   generatedAt: number
+  syncLatencyMs?: number
   summary: {
     totalEquity: number
     totalCollateral: number
