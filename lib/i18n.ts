@@ -122,6 +122,7 @@ export const DICT = {
     closeMenu: "Close menu",
     bestDay: "Best",
     worstDay: "Worst",
+    signOut: "Sign out",
   },
   id: {
     brand: "Trading Arb",
@@ -244,6 +245,7 @@ export const DICT = {
     closeMenu: "Tutup menu",
     bestDay: "Tertinggi",
     worstDay: "Terendah",
+    signOut: "Keluar",
   },
 } as const
 

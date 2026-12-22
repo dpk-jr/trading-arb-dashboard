@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { BREAKPOINTS, useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
@@ -40,6 +41,7 @@ const EMPTY_PAYLOAD: DashboardPayload = {
 }
 
 export function TradingArbDashboard({ initialData }: { initialData?: DashboardPayload }) {
+  const router = useRouter()
   const { t } = useLocale()
   const isDesktop = useMediaQuery(BREAKPOINTS.lg, true)
   const [collapsed, setCollapsed] = useState(false)
@@ -76,6 +78,11 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
       setRefreshing(true)
       try {
         const res = await fetch("/api/dashboard", { cache: "no-store" })
+        if (res.status === 401) {
+          router.replace("/login")
+          router.refresh()
+          return
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const json = (await res.json()) as DashboardPayload
         setData(json)
@@ -89,14 +96,30 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
         setRefreshing(false)
       }
     },
-    [t.synced]
+    [t.synced, router]
   )
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" })
+    } finally {
+      router.replace("/login")
+      router.refresh()
+    }
+  }, [router])
 
   useEffect(() => {
     if (initialData) return
     let active = true
     fetch("/api/dashboard", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((res) => {
+        if (res.status === 401) {
+          router.replace("/login")
+          router.refresh()
+          return Promise.reject(new Error("Unauthorized"))
+        }
+        return res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))
+      })
       .then((json: DashboardPayload) => {
         if (active) setData(json)
       })
@@ -107,7 +130,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     return () => {
       active = false
     }
-  }, [initialData])
+  }, [initialData, router])
 
   useEffect(() => {
     if (!autoRefresh) return
@@ -233,7 +256,13 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
       ])
     }
 
-    const csv = [header.join(","), ...lines.map((row) => row.map((v) => `"${v.replaceAll('"', '""')}"`).join(","))].join("\n")
+    const safeCsvCell = (raw: string) => {
+      const isFormula = /^[=+\-@\t\r]/.test(raw) && !/^-\d+(\.\d+)?$/.test(raw)
+      const val = isFormula ? `'${raw}` : raw
+      return `"${val.replaceAll('"', '""')}"`
+    }
+
+    const csv = [header.map(safeCsvCell).join(","), ...lines.map((row) => row.map(safeCsvCell).join(","))].join("\n")
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" })
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
@@ -260,7 +289,9 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
         query={query}
         onQuery={setQuery}
         venueHealth={data.venueHealth}
+        accounts={data.accounts}
         totalEquity={data.summary.totalEquity}
+        onSignOut={handleSignOut}
       />
 
       <div
@@ -285,6 +316,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             autoRefresh={autoRefresh}
             onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
             alerts={data.alerts}
+            onSignOut={handleSignOut}
           />
         </div>
         <main className="flex flex-1 flex-col">

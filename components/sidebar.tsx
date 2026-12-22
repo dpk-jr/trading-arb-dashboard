@@ -9,6 +9,7 @@ import {
   History,
   Layers,
   LayoutDashboard,
+  LogOut,
   PanelLeft,
   Pin,
   Wallet,
@@ -24,8 +25,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { MONITORED_ACCOUNTS, PINNED_STRATEGIES, VENUE_META } from "@/lib/venues"
-import type { VenueHealth, VenueId } from "@/lib/types"
+import { PINNED_STRATEGIES, VENUE_META } from "@/lib/venues"
+import type { AccountSummary, VenueHealth, VenueId } from "@/lib/types"
 import { useLocale } from "./providers"
 import { popupClass } from "./primitives"
 
@@ -49,7 +50,9 @@ type SidebarProps = {
   query: string
   onQuery: (q: string) => void
   venueHealth: VenueHealth[]
+  accounts: AccountSummary[]
   totalEquity: number
+  onSignOut: () => void
 }
 
 export function BrandMark({ className }: { className?: string }) {
@@ -83,7 +86,9 @@ export function Sidebar({
   query,
   onQuery,
   venueHealth,
+  accounts,
   totalEquity,
+  onSignOut,
 }: SidebarProps) {
   const { t } = useLocale()
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -108,6 +113,10 @@ export function Sidebar({
   const venues: VenueId[] = ["lighter-core", "lighter-rh", "txflow", "arcus"]
   const healthMap = new Map(venueHealth.map((v) => [v.venue, v]))
   const liveCount = venueHealth.filter((v) => v.status === "live").length
+
+  const uniqueWallets = accounts.filter(
+    (acc, idx, arr) => arr.findIndex((x) => x.venue === acc.venue && x.address.toLowerCase() === acc.address.toLowerCase()) === idx
+  )
 
   return (
     <aside
@@ -224,7 +233,7 @@ export function Sidebar({
         </Section>
 
         <Section label={t.walletsSection}>
-          {MONITORED_ACCOUNTS.map((acc) => {
+          {uniqueWallets.map((acc) => {
             const selected = query.toLowerCase() === acc.address.toLowerCase()
             return (
               <NavRow
@@ -256,7 +265,7 @@ export function Sidebar({
         </Section>
       </nav>
 
-      {/* Bottom Desk Summary */}
+      {/* Bottom Desk Summary + Sign out */}
       <div
         className={cn(
           "w-(--as-sidebar) shrink-0 border-t border-(--as-line) p-4 transition-[padding] group-data-collapsed/sb:px-3",
@@ -333,6 +342,14 @@ export function Sidebar({
               }}
             >
               {t.allVenues}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator className="bg-(--as-line)" />
+            <DropdownMenuItem
+              className="cursor-pointer gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-(--as-red) focus:bg-(--as-red)/10 focus:text-(--as-red)"
+              onClick={onSignOut}
+            >
+              <LogOut className="size-4" strokeWidth={1.5} />
+              {t.signOut}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

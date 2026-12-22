@@ -28,4 +28,7 @@ Aggregated server-side via [`/api/dashboard`](app/api/dashboard/route.ts):
 ## Deploy to Vercel
 
 1. Import `dpk-jr/trading-arb-dashboard` in [Vercel](https://vercel.com/new).
-2. Framework preset **Next.js** and package manager **pnpm** are auto-detected — no environment variables required.
+2. Add the required Environment Variables in Vercel Project Settings before deploying:
+   - `DASHBOARD_PASSWORD_HASH` (salted `scrypt:salt:key` hash; see `.env.example`)
+   - `AUTH_SESSION_SECRET` (random >= 32-char secret for HMAC-SHA256 session signing)
+3. Framework preset **Next.js** and package manager **pnpm** are auto-detected.

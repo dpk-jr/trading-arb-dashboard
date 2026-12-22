@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { useTheme } from "next-themes"
-import { Bell, Download, HelpCircle, Menu, Moon, RefreshCw, Search, Sun } from "lucide-react"
+import { Bell, Download, HelpCircle, LogOut, Menu, Moon, RefreshCw, Search, Sun } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import type { DashboardAlert } from "@/lib/types"
@@ -25,6 +25,7 @@ export function TopBar({
   autoRefresh,
   onToggleAutoRefresh,
   alerts,
+  onSignOut,
 }: {
   query: string
   onQuery: (q: string) => void
@@ -35,6 +36,7 @@ export function TopBar({
   autoRefresh: boolean
   onToggleAutoRefresh: () => void
   alerts: DashboardAlert[]
+  onSignOut: () => void
 }) {
   const { locale, setLocale, t } = useLocale()
   const { resolvedTheme, setTheme } = useTheme()
@@ -260,6 +262,16 @@ export function TopBar({
         </AdaptivePopover>
 
         <Notifications alerts={alerts} />
+
+        <button
+          type="button"
+          onClick={onSignOut}
+          aria-label={t.signOut}
+          title={t.signOut}
+          className={iconButtonClass}
+        >
+          <LogOut className="size-4" strokeWidth={1.5} />
+        </button>
       </div>
     </header>
   )

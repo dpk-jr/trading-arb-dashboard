@@ -12,6 +12,7 @@ export const metadata: Metadata = {
   title: "Trading Arb Dashboard — Positions, PnL & Cross-Venue Arbitrage",
   description:
     "Live multi-venue trading positions, PnL analytics, and arbitrage spread monitor across Lighter Core, Lighter RH, TxFlow, and Arcus.",
+  robots: { index: false, follow: false },
 }
 
 export const viewport: Viewport = {

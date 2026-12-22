@@ -1,18 +1,33 @@
+import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
 import { buildDashboardPayload } from "@/lib/fetchers"
+import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/session"
 
 export const dynamic = "force-dynamic"
 
 export async function GET() {
+  const cookieStore = await cookies()
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value
+  const session = await verifySessionToken(token)
+
+  if (!session) {
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      { status: 401, headers: { "Cache-Control": "private, no-store, max-age=0" } }
+    )
+  }
+
   try {
     const payload = await buildDashboardPayload()
     return NextResponse.json(payload, {
       headers: {
-        "Cache-Control": "no-store, max-age=0",
+        "Cache-Control": "private, no-store, max-age=0",
       },
     })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to fetch venue data"
-    return NextResponse.json({ error: message }, { status: 500 })
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to fetch venue data" },
+      { status: 500, headers: { "Cache-Control": "private, no-store, max-age=0" } }
+    )
   }
 }
