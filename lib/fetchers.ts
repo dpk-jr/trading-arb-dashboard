@@ -14,7 +14,7 @@ import type {
 } from "./types"
 import { MONITORED_ACCOUNTS, VENUE_META } from "./venues"
 
-const TIMEOUT_MS = 4500
+const TIMEOUT_MS = 6000
 
 type CachedMapEntry = { ts: number; rawTs: number; pnl: number; equity: number; volume?: number }
 const lighterPnlCache = new Map<
@@ -26,6 +26,23 @@ const lighterPnlCache = new Map<
 >()
 const lighterTradesCache = new Map<VenueId, TradeRow[]>()
 const lighterRealizedCache = new Map<string, number>()
+const lighterMarketsCache = new Map<
+  VenueId,
+  {
+    at: number
+    markMap: Map<string, LighterOrderBookDetail>
+    marketLegs: ArbitrageLeg[]
+  }
+>()
+const lighterAccountFallback = new Map<
+  string,
+  {
+    at: number
+    accounts: AccountSummary[]
+    positions: PositionRow[]
+    subaccountTasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw }>
+  }
+>()
 
 const arcusPnlCache = new Map<
   VenueId,
@@ -61,16 +78,37 @@ function mergeTradesById(recent: TradeRow[], historical: TradeRow[]): TradeRow[]
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<{ data: T; latencyMs: number }> {
   const started = Date.now()
-  const res = await fetch(url, {
-    ...init,
-    cache: "no-store",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  })
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`)
+  let lastErr: unknown
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        cache: "no-store",
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      })
+      if (res.ok) {
+        const data = (await res.json()) as T
+        return { data, latencyMs: Date.now() - started }
+      }
+      const err = new Error(`HTTP ${res.status}`)
+      if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+        const retryAfter = Number(res.headers.get("retry-after") ?? 0)
+        const waitMs = retryAfter > 0 ? Math.min(retryAfter * 1000, 1000) : 240 + Math.floor(Math.random() * 180)
+        await new Promise((r) => setTimeout(r, waitMs))
+        lastErr = err
+        continue
+      }
+      throw err
+    } catch (e) {
+      lastErr = e
+      if (attempt === 0 && !(e instanceof Error && e.message.startsWith("HTTP 40"))) {
+        await new Promise((r) => setTimeout(r, 220))
+        continue
+      }
+      throw e
+    }
   }
-  const data = (await res.json()) as T
-  return { data, latencyMs: Date.now() - started }
+  throw lastErr instanceof Error ? lastErr : new Error("Fetch failed")
 }
 
 const num = (v: unknown, fallback = 0): number => {
@@ -193,48 +231,77 @@ async function fetchLighterVenue(
   const marketLegs: ArbitrageLeg[] = []
 
   const errors: string[] = []
+  const nowStart = Date.now()
+  const cachedMarkets = lighterMarketsCache.get(venue)
+  const reuseMarkets = fast && cachedMarkets && nowStart - cachedMarkets.at < 6_000
 
-  const [obRes, frRes, ...acctResults] = await Promise.allSettled([
-    fetchJson<{ order_book_details?: LighterOrderBookDetail[] }>(`${baseUrl}/api/v1/orderBookDetails`),
-    fetchJson<{ funding_rates?: LighterFundingRate[] }>(`${baseUrl}/api/v1/funding-rates`),
+  const [obRes, frRes, ...acctResults] = await Promise.all([
+    reuseMarkets
+      ? Promise.resolve({ status: "cached" as const })
+      : fetchJson<{ order_book_details?: LighterOrderBookDetail[] }>(`${baseUrl}/api/v1/orderBookDetails`).then(
+          (value) => ({ status: "fulfilled" as const, value }),
+          (reason) => ({ status: "rejected" as const, reason })
+        ),
+    reuseMarkets
+      ? Promise.resolve({ status: "cached" as const })
+      : fetchJson<{ funding_rates?: LighterFundingRate[] }>(`${baseUrl}/api/v1/funding-rates`).then(
+          (value) => ({ status: "fulfilled" as const, value }),
+          (reason) => ({ status: "rejected" as const, reason })
+        ),
     ...configs.map((cfg) =>
       fetchJson<{ accounts?: LighterAccountRaw[] }>(
         `${baseUrl}/api/v1/account?by=l1_address&value=${cfg.address}&active_only=true`
+      ).then(
+        (value) => ({ status: "fulfilled" as const, value }),
+        (reason) => ({ status: "rejected" as const, reason })
       )
     ),
   ])
 
-  const markMap = new Map<string, LighterOrderBookDetail>()
-  if (obRes.status === "fulfilled") {
-    for (const m of obRes.value.data.order_book_details ?? []) {
-      markMap.set(normalizeSymbol(m.symbol), m)
-    }
-  } else {
-    errors.push(`Markets: ${obRes.reason?.message ?? "error"}`)
-  }
-
+  let markMap = new Map<string, LighterOrderBookDetail>()
   const fundingMap = new Map<string, number>()
-  if (frRes.status === "fulfilled") {
-    for (const f of frRes.value.data.funding_rates ?? []) {
-      if (f.exchange === "lighter") {
-        fundingMap.set(normalizeSymbol(f.symbol), num(f.rate))
+
+  if (reuseMarkets && cachedMarkets) {
+    markMap = cachedMarkets.markMap
+    marketLegs.push(...cachedMarkets.marketLegs)
+  } else {
+    if (obRes.status === "fulfilled") {
+      for (const m of obRes.value.data.order_book_details ?? []) {
+        markMap.set(normalizeSymbol(m.symbol), m)
+      }
+    } else if (cachedMarkets && nowStart - cachedMarkets.at < 120_000) {
+      markMap = cachedMarkets.markMap
+    } else {
+      errors.push(`Markets: ${obRes.status === "rejected" ? obRes.reason?.message ?? "error" : "error"}`)
+    }
+
+    if (frRes.status === "fulfilled") {
+      for (const f of frRes.value.data.funding_rates ?? []) {
+        if (f.exchange === "lighter") {
+          fundingMap.set(normalizeSymbol(f.symbol), num(f.rate))
+        }
       }
     }
-  }
 
-  for (const [sym, m] of markMap.entries()) {
-    if (m.market_type !== "perp") continue
-    const mark = num(m.mark_price, num(m.last_trade_price))
-    if (mark <= 0) continue
-    marketLegs.push({
-      venue,
-      venueLabel,
-      symbol: sym,
-      markPrice: mark,
-      oraclePrice: num(m.index_price, mark),
-      fundingRate8h: fundingMap.get(sym) ?? 0,
-      volume24h: num(m.daily_quote_token_volume),
-    })
+    if (obRes.status === "fulfilled") {
+      for (const [sym, m] of markMap.entries()) {
+        if (m.market_type !== "perp") continue
+        const mark = num(m.mark_price, num(m.last_trade_price))
+        if (mark <= 0) continue
+        marketLegs.push({
+          venue,
+          venueLabel,
+          symbol: sym,
+          markPrice: mark,
+          oraclePrice: num(m.index_price, mark),
+          fundingRate8h: fundingMap.get(sym) ?? 0,
+          volume24h: num(m.daily_quote_token_volume),
+        })
+      }
+      lighterMarketsCache.set(venue, { at: Date.now(), markMap, marketLegs: [...marketLegs] })
+    } else if (cachedMarkets && nowStart - cachedMarkets.at < 120_000) {
+      marketLegs.push(...cachedMarkets.marketLegs)
+    }
   }
 
   const subaccountTasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw }> = []
@@ -242,10 +309,24 @@ async function fetchLighterVenue(
   acctResults.forEach((res, idx) => {
     const cfg = configs[idx]
     if (res.status !== "fulfilled") {
-      errors.push(`${cfg.shortAddress}: ${res.reason?.message ?? "error"}`)
+      const fb = lighterAccountFallback.get(cfg.id)
+      if (fb && nowStart - fb.at < 180_000) {
+        accounts.push(...fb.accounts.map((a) => ({ ...a })))
+        positions.push(...fb.positions.map((p) => ({ ...p })))
+        subaccountTasks.push(...fb.subaccountTasks)
+        if (nowStart - fb.at > 20_000) {
+          errors.push(`${cfg.shortAddress}: ${res.reason?.message ?? "stale"}`)
+        }
+      } else {
+        errors.push(`${cfg.shortAddress}: ${res.reason?.message ?? "error"}`)
+      }
       return
     }
     const list = res.value.data.accounts ?? []
+    const cfgAccounts: AccountSummary[] = []
+    const cfgPositions: PositionRow[] = []
+    const cfgSubTasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw }> = []
+
     list.forEach((raw, subIdx) => {
       const col = num(raw.collateral)
       const activePos = (raw.positions ?? []).filter((p) => Math.abs(num(p.position)) > 0)
@@ -257,7 +338,7 @@ async function fetchLighterVenue(
       const avail = num(raw.available_balance)
       const labelSuffix = subIdx > 0 ? ` #${subIdx + 1}` : ""
 
-      accounts.push({
+      cfgAccounts.push({
         id: `${cfg.id}-${raw.index}`,
         venue,
         venueLabel,
@@ -286,7 +367,7 @@ async function fetchLighterVenue(
         const imf = num(p.initial_margin_fraction)
         const uPnl = num(p.unrealized_pnl)
         const marginBasis = imf > 0 ? notional * (imf / 100) : notional
-        positions.push({
+        cfgPositions.push({
           id: `${venue}-${raw.index}-${p.market_id}`,
           venue,
           venueLabel,
@@ -308,8 +389,20 @@ async function fetchLighterVenue(
         })
       }
 
-      subaccountTasks.push({ cfg, raw })
+      cfgSubTasks.push({ cfg, raw })
     })
+
+    if (cfgAccounts.length > 0) {
+      lighterAccountFallback.set(cfg.id, {
+        at: Date.now(),
+        accounts: cfgAccounts.map((a) => ({ ...a })),
+        positions: cfgPositions.map((p) => ({ ...p })),
+        subaccountTasks: cfgSubTasks,
+      })
+    }
+    accounts.push(...cfgAccounts)
+    positions.push(...cfgPositions)
+    subaccountTasks.push(...cfgSubTasks)
   })
 
   const now = Date.now()
@@ -1231,13 +1324,37 @@ const DEFAULT_OVERLAP_SYMBOLS = new Set([
 let cachedOverlapSymbols = new Set<string>(DEFAULT_OVERLAP_SYMBOLS)
 let lastFullHistoryAt = 0
 const HISTORY_CACHE_TTL_MS = 60_000
+let inflightFull: Promise<DashboardPayload> | null = null
+let inflightFast: Promise<DashboardPayload> | null = null
 
 /* ------------------------------------------------------------------ Main Aggregator */
 
 export async function buildDashboardPayload(opts?: { fast?: boolean }): Promise<DashboardPayload> {
+  const now = Date.now()
+  const useFast = Boolean(
+    opts?.fast &&
+      now - lastFullHistoryAt < HISTORY_CACHE_TTL_MS &&
+      lighterPnlCache.size >= 2 &&
+      arcusPnlCache.size >= 1
+  )
+
+  if (useFast) {
+    if (inflightFast) return inflightFast
+    inflightFast = buildDashboardPayloadInner(true).finally(() => {
+      inflightFast = null
+    })
+    return inflightFast
+  }
+
+  if (inflightFull) return inflightFull
+  inflightFull = buildDashboardPayloadInner(false).finally(() => {
+    inflightFull = null
+  })
+  return inflightFull
+}
+
+async function buildDashboardPayloadInner(useFast: boolean): Promise<DashboardPayload> {
   const started = Date.now()
-  const now = started
-  const useFast = Boolean(opts?.fast && now - lastFullHistoryAt < HISTORY_CACHE_TTL_MS && lighterPnlCache.size >= 2 && arcusPnlCache.size >= 1)
 
   const coreAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "lighter-core")
   const rhAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "lighter-rh")

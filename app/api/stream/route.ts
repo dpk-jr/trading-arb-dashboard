@@ -4,8 +4,10 @@ import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/session"
 
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
+export const maxDuration = 25
 
-const STREAM_INTERVAL_MS = 1500
+const STREAM_INTERVAL_MS = 2500
+const MAX_STREAM_MS = 20_000
 
 export async function GET(req: Request) {
   const cookieStore = await cookies()
@@ -29,6 +31,7 @@ export async function GET(req: Request) {
       let closed = false
       let timer: ReturnType<typeof setTimeout> | null = null
       let tickIndex = 0
+      const startedAt = Date.now()
 
       const cleanup = () => {
         closed = true
@@ -45,8 +48,12 @@ export async function GET(req: Request) {
 
       const pushTick = async () => {
         if (closed) return
+        if (Date.now() - startedAt > MAX_STREAM_MS) {
+          cleanup()
+          return
+        }
         try {
-          const isFull = tickIndex === 0 || tickIndex % 30 === 0
+          const isFull = tickIndex === 0 || tickIndex % 24 === 0
           tickIndex++
           const payload = await buildDashboardPayload({ fast: !isFull })
           if (closed) return

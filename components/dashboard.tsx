@@ -110,102 +110,91 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     }
   }, [router])
 
+  // Sequential ultra-resilient live sync (~2.5s between ticks, zero overlap, Vercel & Safari safe)
   useEffect(() => {
-    if (initialData) return
-    let active = true
-    fetch("/api/dashboard", { cache: "no-store" })
-      .then((res) => {
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let tickCount = 0
+
+    const clearTimer = () => {
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+    }
+
+    const scheduleNext = () => {
+      clearTimer()
+      if (cancelled || !autoRefresh || document.visibilityState === "hidden") return
+      timer = setTimeout(() => {
+        void runTick(false)
+      }, 2500)
+    }
+
+    const runTick = async (forceFull: boolean) => {
+      if (cancelled) return
+      const isFull = forceFull || tickCount === 0 || tickCount % 24 === 0
+      tickCount++
+      try {
+        const res = await fetch(isFull ? "/api/dashboard" : "/api/dashboard?mode=live", {
+          cache: "no-store",
+        })
         if (res.status === 401) {
           router.replace("/login")
           router.refresh()
-          return Promise.reject(new Error("Unauthorized"))
+          return
         }
-        return res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))
-      })
-      .then((json: DashboardPayload) => {
-        if (active) setData(json)
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [initialData, router])
-
-  // Real-time SSE live tracker (~1.5s ticks, pauses automatically when tab is hidden)
-  useEffect(() => {
-    if (!autoRefresh) return
-
-    let es: EventSource | null = null
-    let closed = false
-
-    const connect = () => {
-      if (closed || document.visibilityState === "hidden") return
-      es?.close()
-      const source = new EventSource("/api/stream")
-      es = source
-      source.onopen = () => {
-        if (!closed) setStreamConnected(true)
-      }
-      source.addEventListener("full", (ev) => {
-        if (closed) return
-        try {
-          const json = JSON.parse((ev as MessageEvent).data) as DashboardPayload
-          setData(json)
-          setLoading(false)
-          setStreamConnected(true)
-        } catch {}
-      })
-      source.addEventListener("patch", (ev) => {
-        if (closed) return
-        try {
-          const patch = JSON.parse((ev as MessageEvent).data) as DashboardPayload
-          setData((prev) => {
-            const seen = new Set<string>()
-            const mergedTrades = [...patch.trades, ...prev.trades].filter((tr) => {
-              if (seen.has(tr.id)) return false
-              seen.add(tr.id)
-              return true
+        if (res.ok && !cancelled) {
+          const incoming = (await res.json()) as DashboardPayload
+          if (isFull) {
+            setData(incoming)
+          } else {
+            setData((prev) => {
+              const seen = new Set<string>()
+              const mergedTrades = [...incoming.trades, ...prev.trades].filter((tr) => {
+                if (seen.has(tr.id)) return false
+                seen.add(tr.id)
+                return true
+              })
+              mergedTrades.sort((a, b) => b.timestamp - a.timestamp)
+              return {
+                ...incoming,
+                trades: mergedTrades,
+                dailyCalendar: prev.dailyCalendar.length > 0 ? prev.dailyCalendar : incoming.dailyCalendar,
+                venuePnlSeries: incoming.venuePnlSeries ?? prev.venuePnlSeries,
+              }
             })
-            mergedTrades.sort((a, b) => b.timestamp - a.timestamp)
-            return {
-              ...patch,
-              trades: mergedTrades,
-              dailyCalendar: prev.dailyCalendar.length > 0 ? prev.dailyCalendar : patch.dailyCalendar,
-              venuePnlSeries: patch.venuePnlSeries ?? prev.venuePnlSeries,
-            }
-          })
-          setLoading(false)
+          }
           setStreamConnected(true)
-        } catch {}
-      })
-      source.onerror = () => {
-        if (!closed) setStreamConnected(false)
+        }
+      } catch {
+        if (!cancelled) setStreamConnected(false)
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+          scheduleNext()
+        }
       }
     }
 
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
-        es?.close()
-        es = null
-        setStreamConnected(false)
-      } else {
-        connect()
+        clearTimer()
+      } else if (autoRefresh) {
+        void runTick(false)
       }
     }
 
-    connect()
+    void runTick(!initialData)
     document.addEventListener("visibilitychange", onVisibility)
 
     return () => {
-      closed = true
+      cancelled = true
+      clearTimer()
       setStreamConnected(false)
-      es?.close()
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [autoRefresh])
+  }, [autoRefresh, initialData, router])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

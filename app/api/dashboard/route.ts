@@ -4,6 +4,7 @@ import { buildDashboardPayload } from "@/lib/fetchers"
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/session"
 
 export const dynamic = "force-dynamic"
+export const maxDuration = 25
 
 export async function GET(req: NextRequest) {
   const cookieStore = await cookies()
@@ -17,11 +18,21 @@ export async function GET(req: NextRequest) {
     )
   }
 
-  const fast = req.nextUrl.searchParams.get("mode") === "fast"
+  const mode = req.nextUrl.searchParams.get("mode")
+  const fast = mode === "fast" || mode === "live"
 
   try {
     const payload = await buildDashboardPayload({ fast })
-    return NextResponse.json(payload, {
+    const body =
+      mode === "live"
+        ? {
+            ...payload,
+            trades: payload.trades.slice(0, 25),
+            dailyCalendar: [],
+            venuePnlSeries: undefined,
+          }
+        : payload
+    return NextResponse.json(body, {
       headers: {
         "Cache-Control": "private, no-store, max-age=0",
       },
