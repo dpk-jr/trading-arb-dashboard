@@ -1,0 +1,150 @@
+/*
+ * Trading Arb Dashboard — Custom Teal & Mint Palette
+ * Palette: #021513 · #07433F · #086057 · #0C8076 · #C6FFFC
+ */
+.assetora,
+.as-popup {
+  --as-bg: #ffffff;
+  --as-surface: #ffffff;
+  --as-sunken: #f3fbfa;
+  --as-hover: #edf8f6;
+  --as-ink: #021513;
+  --as-muted: #3b5d59;
+  --as-subtle: #668884;
+  --as-placeholder: #87a6a2;
+  --as-line: #d9ece9;
+  --as-ring: #dceeea;
+
+  --as-obsidian: #021513;
+  --as-forest: #07433F;
+  --as-emerald: #086057;
+  --as-blue: #0C8076;
+  --as-blue-2: #086057;
+  --as-mint: #C6FFFC;
+  --as-accent-fg: #0C8076;
+
+  --as-orange: #d97706;
+  --as-pink: #086057;
+  --as-green: #0C8076;
+  --as-red: #e5484d;
+
+  --as-nav-active: rgba(12, 128, 118, 0.1);
+  --as-nav-hover: rgba(2, 21, 19, 0.04);
+  --as-avatar-bg: rgba(198, 255, 252, 0.55);
+
+  --as-shadow-control: 0px 1px 2px 0px rgba(2, 21, 19, 0.07), 0px 0px 0px 1px var(--as-ring);
+  --as-shadow-card: 0px 2px 6px 0px rgba(2, 21, 19, 0.04), 0px 1px 2px 0px rgba(2, 21, 19, 0.03),
+    0px 0px 0px 1px var(--as-line);
+  --as-shadow-chip: 0px 2px 4px 0px rgba(2, 21, 19, 0.18), 0px 1px 2px 0px rgba(2, 21, 19, 0.1);
+  --as-shadow-thumb: 0px 2px 8px 0px rgba(2, 21, 19, 0.16);
+  --as-shadow-popup: 0px 10px 28px -4px rgba(2, 21, 19, 0.14), 0px 2px 6px 0px rgba(2, 21, 19, 0.06),
+    0px 0px 0px 1px var(--as-ring);
+  --as-glow: inset 0px 1px 20px 0px rgba(198, 255, 252, 0.18);
+
+  --as-sidebar: 260px;
+  --as-sidebar-rail: 54px;
+
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  font-feature-settings: "salt" 1;
+  letter-spacing: -0.02em;
+}
+
+.dark .assetora,
+.dark .as-popup {
+  --as-bg: #021513;
+  --as-surface: #041f1c;
+  --as-sunken: #07433F;
+  --as-hover: #08332f;
+  --as-ink: #C6FFFC;
+  --as-muted: #8ec9c4;
+  --as-subtle: #5a948f;
+  --as-placeholder: #4b7d78;
+  --as-line: #0d4b46;
+  --as-ring: #105952;
+
+  --as-accent-fg: #C6FFFC;
+  --as-orange: #f59e0b;
+  --as-pink: #2dd4bf;
+  --as-green: #34d399;
+  --as-red: #fb7185;
+
+  --as-nav-active: rgba(198, 255, 252, 0.1);
+  --as-nav-hover: rgba(198, 255, 252, 0.05);
+  --as-avatar-bg: #07433F;
+
+  --as-shadow-control: 0px 1px 2px 0px rgba(0, 0, 0, 0.4), 0px 0px 0px 1px var(--as-ring);
+  --as-shadow-card: 0px 2px 8px 0px rgba(0, 0, 0, 0.35), 0px 0px 0px 1px var(--as-line);
+  --as-shadow-chip: 0px 2px 6px 0px rgba(0, 0, 0, 0.4), 0px 1px 2px 0px rgba(0, 0, 0, 0.25);
+  --as-shadow-popup: 0px 12px 32px -4px rgba(0, 0, 0, 0.65), 0px 0px 0px 1px var(--as-ring);
+  --as-glow: inset 0px 1px 20px 0px rgba(198, 255, 252, 0.12);
+}
+
+.assetora {
+  color: var(--as-ink);
+  background: var(--as-bg);
+}
+
+.assetora .as-geist {
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.assetora .as-mono {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+.assetora .as-mask {
+  display: inline-block;
+  flex-shrink: 0;
+  background-color: currentColor;
+  mask-image: var(--as-icon);
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: 100% 100%;
+  -webkit-mask-image: var(--as-icon);
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: 100% 100%;
+}
+
+.assetora .as-chip {
+  position: relative;
+  background: var(--as-chip-color);
+  box-shadow: var(--as-shadow-chip), 0px 0px 0px 1px var(--as-chip-color);
+}
+
+.assetora .as-chip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(198, 255, 252, 0.26),
+    rgba(198, 255, 252, 0.06) 24%,
+    rgba(255, 255, 255, 0) 48%,
+    rgba(0, 0, 0, 0) 68%,
+    rgba(2, 21, 19, 0.16)
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+.assetora .as-chip::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: var(--as-glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assetora *,
+  .as-popup * {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
