@@ -1303,11 +1303,44 @@ export async function buildDashboardPayload(opts?: { fast?: boolean }): Promise<
     ...arcusRes.perAccountHourlyMaps,
   ]
 
-  const pnlSeries = {
-    "24H": alignSeriesTail(mergePnlTimeline(hourlyMaps, 24, true, totalEquity, netPnl), totalEquity, netPnl),
-    "7D": alignSeriesTail(mergePnlTimeline(hourlyMaps, 168, true, totalEquity, netPnl), totalEquity, netPnl),
-    "30D": alignSeriesTail(mergePnlTimeline(dailyMaps, 30, false, totalEquity, netPnl), totalEquity, netPnl),
-    "90D": alignSeriesTail(mergePnlTimeline(dailyMaps, 90, false, totalEquity, netPnl), totalEquity, netPnl),
+  const buildSeriesSet = (
+    dMaps: typeof dailyMaps,
+    hMaps: typeof hourlyMaps,
+    eq: number,
+    pnl: number
+  ) => ({
+    "24H": alignSeriesTail(mergePnlTimeline(hMaps, 24, true, eq, pnl), eq, pnl),
+    "7D": alignSeriesTail(mergePnlTimeline(hMaps, 168, true, eq, pnl), eq, pnl),
+    "30D": alignSeriesTail(mergePnlTimeline(dMaps, 30, false, eq, pnl), eq, pnl),
+    "90D": alignSeriesTail(mergePnlTimeline(dMaps, 90, false, eq, pnl), eq, pnl),
+  })
+
+  const pnlSeries = buildSeriesSet(dailyMaps, hourlyMaps, totalEquity, netPnl)
+
+  const venueEq = (v: VenueId) => accounts.filter((a) => a.venue === v).reduce((s, a) => s + a.equity, 0)
+  const venueNetPnl = (v: VenueId) =>
+    accounts.filter((a) => a.venue === v).reduce((s, a) => s + a.realizedPnl, 0) +
+    positions.filter((p) => p.venue === v).reduce((s, p) => s + p.unrealizedPnl, 0)
+
+  const venuePnlSeries = {
+    "lighter-core": buildSeriesSet(
+      coreRes.perAccountDailyMaps,
+      coreRes.perAccountHourlyMaps,
+      venueEq("lighter-core"),
+      venueNetPnl("lighter-core")
+    ),
+    "lighter-rh": buildSeriesSet(
+      rhRes.perAccountDailyMaps,
+      rhRes.perAccountHourlyMaps,
+      venueEq("lighter-rh"),
+      venueNetPnl("lighter-rh")
+    ),
+    arcus: buildSeriesSet(
+      arcusRes.perAccountDailyMaps,
+      arcusRes.perAccountHourlyMaps,
+      venueEq("arcus"),
+      venueNetPnl("arcus")
+    ),
   }
 
   const calendarPoints = mergePnlTimeline(dailyMaps, 185, false, totalEquity, netPnl)
@@ -1385,6 +1418,7 @@ export async function buildDashboardPayload(opts?: { fast?: boolean }): Promise<
     arbitrage,
     trades,
     pnlSeries,
+    venuePnlSeries,
     dailyCalendar,
     alerts,
   }

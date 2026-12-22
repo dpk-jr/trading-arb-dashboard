@@ -166,6 +166,12 @@ export type DashboardPayload = {
     "30D": PnlPoint[]
     "90D": PnlPoint[]
   }
+  venuePnlSeries?: Partial<Record<VenueId, {
+    "24H": PnlPoint[]
+    "7D": PnlPoint[]
+    "30D": PnlPoint[]
+    "90D": PnlPoint[]
+  }>>
   dailyCalendar: CalendarDayPoint[]
   alerts: DashboardAlert[]
 }

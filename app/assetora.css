@@ -230,3 +230,23 @@
   white-space: nowrap;
 }
 
+.assetora .cm-bar {
+  transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.assetora .cm-end-dot {
+  fill: var(--as-accent-fg);
+  stroke: var(--as-surface);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.assetora .cm-range {
+  fill: var(--as-accent-fg);
+  fill-opacity: 0.08;
+  stroke: var(--as-accent-fg);
+  stroke-opacity: 0.35;
+  stroke-width: 1;
+  pointer-events: none;
+}
+

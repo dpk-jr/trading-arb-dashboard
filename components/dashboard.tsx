@@ -174,6 +174,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
               ...patch,
               trades: mergedTrades,
               dailyCalendar: prev.dailyCalendar.length > 0 ? prev.dailyCalendar : patch.dailyCalendar,
+              venuePnlSeries: patch.venuePnlSeries ?? prev.venuePnlSeries,
             }
           })
           setLoading(false)
@@ -394,7 +395,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             onSelectVenue={setSelectedVenue}
             onJumpSection={handleNavigate}
           />
-          <PnlReport data={data} />
+          <PnlReport data={data} selectedVenue={selectedVenue} />
           <DeskMonitor
             generatedAt={data.generatedAt}
             activeTab={activeTab}

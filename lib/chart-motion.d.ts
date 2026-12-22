@@ -48,7 +48,7 @@ export interface AxisApi {
 }
 
 export interface CrosshairOptions {
-  count: number
+  count: () => number
   at(i: number): { x: number; ys: number[] } | null
   guide?: SVGLineElement | null
   dots?: SVGGraphicsElement[]
@@ -70,6 +70,13 @@ export interface CrosshairApi {
 export interface LegendOptions {
   onChange?: (activeKeys: Set<string>, toggledKey?: string, on?: boolean) => void
   selector?: string
+}
+
+export interface BarItem {
+  el: SVGElement | HTMLElement
+  value: number
+  x?: number
+  width?: number
 }
 
 export declare const EASE: string
@@ -102,7 +109,28 @@ export declare function areaPath(
   y0: number,
   curve?: "monotone" | "linear"
 ): string
+export declare function barPath(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  opts?: { r?: number; orient?: "x" | "y" }
+): string
 export declare function series(path: SVGPathElement, opts: SeriesOptions): SeriesApi
+export declare function bars(
+  items: BarItem[],
+  opts: {
+    scale: ChartScale
+    orient?: "x" | "y"
+    base?: number
+    band?: number
+    r?: number
+    duration?: number
+    easing?: string
+    stagger?: number
+    maxStagger?: number
+  }
+): Animation[]
 export declare function axis(g: SVGGElement, opts: AxisOptions): AxisApi
 export declare function roll(
   el: HTMLElement,

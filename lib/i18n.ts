@@ -140,6 +140,9 @@ export const DICT = {
     calNoTrades: "Flat / no activity",
     calPrevMonth: "Previous month",
     calNextMonth: "Next month",
+    statPeak: "Peak",
+    statMaxDd: "Max DD",
+    statWinRate: "Win rate",
   },
   id: {
     brand: "Trading Arb",
@@ -280,6 +283,9 @@ export const DICT = {
     calNoTrades: "Datar / tanpa aktivitas",
     calPrevMonth: "Bulan sebelumnya",
     calNextMonth: "Bulan berikutnya",
+    statPeak: "Puncak",
+    statMaxDd: "Max DD",
+    statWinRate: "Win rate",
   },
 } as const
 

@@ -56,6 +56,7 @@ export async function GET(req: Request) {
                 ...payload,
                 trades: payload.trades.slice(0, 25),
                 dailyCalendar: [],
+                venuePnlSeries: undefined,
               }
           const eventName = isFull ? "full" : "patch"
           const frame = `event: ${eventName}\ndata: ${JSON.stringify(outgoing)}\n\n`
