@@ -7,7 +7,6 @@ import {
   bars,
   crosshair,
   domain,
-  roll,
   scale,
   series,
   type AxisApi,
@@ -220,7 +219,6 @@ export function PnlReport({
   const guideRef = useRef<SVGLineElement | null>(null)
   const dotRef = useRef<SVGCircleElement | null>(null)
   const tipRef = useRef<HTMLDivElement | null>(null)
-  const rollRef = useRef<HTMLSpanElement | null>(null)
 
   const ctrlRef = useRef<{
     x: ChartScale
@@ -578,11 +576,6 @@ export function PnlReport({
     })
   }, [hoverIdx, metric])
 
-  useLayoutEffect(() => {
-    if (!rollRef.current) return
-    roll(rollRef.current, fmtCurrency(scrubbedValue, metric !== "equity", hidePrimary))
-  }, [scrubbedValue, metric, hidePrimary])
-
   const timeframes: Timeframe[] = ["24H", "7D", "30D", "90D"]
   const strokeToken = isNegative ? "var(--as-red)" : "var(--as-accent-fg)"
 
@@ -627,18 +620,18 @@ export function PnlReport({
           </div>
 
           <div className="flex flex-wrap items-baseline gap-3">
-            {/* children are owned by roll(); React must never write text into this node */}
             <span
-              ref={rollRef}
               className={cn(
-                "cm-roll as-mono text-2xl leading-8 font-semibold tracking-tight",
+                "as-mono text-2xl leading-8 font-semibold tracking-tight",
                 metric === "equity"
                   ? "text-(--as-ink)"
                   : scrubbedValue >= 0
                     ? "text-(--as-green)"
                     : "text-(--as-red)"
               )}
-            />
+            >
+              {fmtCurrency(scrubbedValue, metric !== "equity", hidePrimary)}
+            </span>
 
             {headlinePct !== null && (
               <span

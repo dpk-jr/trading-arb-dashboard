@@ -21,6 +21,11 @@ export default function GlobalAppError({
         <p className="text-xs leading-5 text-(--as-muted)">
           A temporary network or rendering hiccup occurred. Reload to reconnect cleanly.
         </p>
+        {error?.message && (
+          <p className="as-mono max-w-full break-words rounded-md bg-(--as-sunken) px-2.5 py-1.5 text-[11px] text-(--as-subtle)">
+            {error.message.slice(0, 140)}
+          </p>
+        )}
         <div className="flex items-center gap-2">
           <button
             type="button"
