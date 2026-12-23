@@ -86,14 +86,14 @@ export function Overview({
     {
       id: "pnl",
       title: t.kpiNetPnl,
-      value: fmtUsd(netPnl, true),
+      value: fmtUsd(netPnl, true, hideEquity),
       deltaText: fmtUsd(uPnl, true),
       deltaTone: uPnl >= 0 ? "positive" : "negative",
-      subtext: `· ${fmtUsd(rPnl, true)} ${t.kpiNetPnlSub}`,
+      subtext: `· ${fmtUsd(rPnl, true, hideEquity)} ${t.kpiNetPnlSub}`,
       targetSection: "trades",
       breakdown: [
         ["Unrealized PnL", fmtUsd(uPnl, true)],
-        ["Realized PnL", fmtUsd(rPnl, true)],
+        ["Realized PnL", fmtUsd(rPnl, true, hideEquity)],
       ],
     },
     {
@@ -232,7 +232,7 @@ export function Overview({
               <p
                 className={cn(
                   "as-geist tabular truncate text-[28px] leading-none font-medium tracking-[-0.02em]",
-                  card.id === "pnl"
+                  card.id === "pnl" && !hideEquity
                     ? netPnl >= 0
                       ? "text-(--as-green)"
                       : "text-(--as-red)"

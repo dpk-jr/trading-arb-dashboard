@@ -865,7 +865,7 @@ function AccountsView({ rows, filtered, onReset }: { rows: AccountSummary[]; fil
                   <span className={cn("font-medium", a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                     {fmtUsd(a.unrealizedPnl, true)}
                   </span>
-                  <span className="text-xs text-(--as-subtle)">rPnL {fmtUsd(a.realizedPnl, true)}</span>
+                  <span className="text-xs text-(--as-subtle)">rPnL {fmtUsd(a.realizedPnl, true, hideEquity)}</span>
                 </div>
               </Td>
               <Td className="as-mono text-right text-(--as-muted)">
