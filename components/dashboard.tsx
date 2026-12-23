@@ -308,7 +308,6 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
         activeNav={activeNav}
         onNavigate={handleNavigate}
         totalEquity={data.summary.totalEquity}
-        onSignOut={handleSignOut}
       />
 
       <div

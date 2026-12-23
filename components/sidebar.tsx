@@ -6,7 +6,6 @@ import {
   History,
   Layers,
   LayoutDashboard,
-  LogOut,
   PanelLeft,
   Wallet,
 } from "lucide-react"
@@ -30,7 +29,6 @@ type SidebarProps = {
   activeNav: NavSection
   onNavigate: (nav: NavSection) => void
   totalEquity: number
-  onSignOut: () => void
 }
 
 export function BrandMark({ className }: { className?: string }) {
@@ -60,7 +58,6 @@ export function Sidebar({
   activeNav,
   onNavigate,
   totalEquity,
-  onSignOut,
 }: SidebarProps) {
   const { t } = useLocale()
   const { hideEquity } = usePrivacy()
@@ -199,31 +196,6 @@ export function Sidebar({
           </TooltipTrigger>
           <TooltipContent side="right" sideOffset={10} className="as-popup">
             {equityLabel}
-          </TooltipContent>
-        </Tooltip>
-
-        <Tooltip disabled={!collapsed}>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={onSignOut}
-                aria-label={collapsed ? t.signOut : undefined}
-                className={cn(
-                  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-sm leading-none whitespace-nowrap text-(--as-muted) outline-none",
-                  "transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                  "group-data-collapsed/sb:w-8 group-data-collapsed/sb:px-2",
-                  "[@media(hover:hover)]:hover:bg-(--as-red)/10 [@media(hover:hover)]:hover:text-(--as-red)",
-                  "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--as-accent-fg)"
-                )}
-              />
-            }
-          >
-            <LogOut className="size-4 shrink-0" strokeWidth={1.5} />
-            <span className={cn("min-w-0 flex-1 truncate", FADE)}>{t.signOut}</span>
-          </TooltipTrigger>
-          <TooltipContent side="right" sideOffset={10} className="as-popup">
-            {t.signOut}
           </TooltipContent>
         </Tooltip>
       </div>
