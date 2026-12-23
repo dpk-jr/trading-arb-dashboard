@@ -18,8 +18,8 @@ import type { DashboardPayload, PnlPoint, VenueId } from "@/lib/types"
 import { VENUE_META } from "@/lib/venues"
 import { useLocale, usePrivacy } from "./providers"
 
-const VIEW_W = 920
-const VIEW_H = 300
+const VIEW_W = 1040
+const VIEW_H = 290
 const PAD = { l: 64, r: 18, t: 18, b: 28 }
 const PLOT: [number, number, number, number] = [PAD.l, PAD.t, VIEW_W - PAD.r, VIEW_H - PAD.b]
 const PLOT_W = PLOT[2] - PLOT[0]
@@ -388,7 +388,16 @@ export function PnlReport({
       if (!cur || pts.length === 0) return null
       const r = svg.getBoundingClientRect()
       if (r.width <= 0) return null
-      const sx = ((clientX - r.left) / r.width) * VIEW_W
+      let sx = ((clientX - r.left) / r.width) * VIEW_W
+      const ctm = svg.getScreenCTM?.()
+      if (ctm && svg.createSVGPoint) {
+        try {
+          const pt = svg.createSVGPoint()
+          pt.x = clientX
+          pt.y = r.top + r.height / 2
+          sx = pt.matrixTransform(ctm.inverse()).x
+        } catch {}
+      }
       if (sx < PLOT[0] - 8 || sx > PLOT[2] + 8) return null
       let best = 0
       let bestDist = Infinity
@@ -742,7 +751,7 @@ export function PnlReport({
             viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
             role="img"
             aria-label={`${t.chartTitle} (${timeframe})`}
-            className="cm-svg aspect-[920/300] w-full max-h-[320px] cursor-crosshair focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--as-accent-fg)"
+            className="cm-svg aspect-[1040/290] w-full cursor-crosshair focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--as-accent-fg)"
           >
             <defs>
               <clipPath id="as-pnl-plot-clip">
