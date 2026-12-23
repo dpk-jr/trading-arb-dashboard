@@ -51,10 +51,6 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   const mobileOpen = drawerOpen && !isDesktop
 
   const [data, setData] = useState<DashboardPayload>(initialData ?? EMPTY_PAYLOAD)
-  const [loading, setLoading] = useState(!initialData)
-  const [refreshing, setRefreshing] = useState(false)
-  const [autoRefresh, setAutoRefresh] = useState(true)
-  const [streamConnected, setStreamConnected] = useState(false)
 
   const [activeNav, setActiveNav] = useState<NavSection>("overview")
   const [activeTab, setActiveTab] = useState<MonitorTab>("positions")
@@ -74,32 +70,6 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     setInstant(fromKeyboard)
     setDrawerOpen(false)
   }, [])
-
-  const fetchLive = useCallback(
-    async (notify = false) => {
-      setRefreshing(true)
-      try {
-        const res = await fetch("/api/dashboard", { cache: "no-store" })
-        if (res.status === 401) {
-          router.replace("/login")
-          router.refresh()
-          return
-        }
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const json = (await res.json()) as DashboardPayload
-        setData(json)
-        if (notify) toast.success(t.synced)
-      } catch (err) {
-        if (notify) {
-          toast.error(err instanceof Error ? err.message : "Sync failed")
-        }
-      } finally {
-        setLoading(false)
-        setRefreshing(false)
-      }
-    },
-    [t.synced, router]
-  )
 
   const handleSignOut = useCallback(async () => {
     try {
@@ -125,7 +95,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
 
     const scheduleNext = () => {
       clearTimer()
-      if (cancelled || !autoRefresh || document.visibilityState === "hidden") return
+      if (cancelled || document.visibilityState === "hidden") return
       timer = setTimeout(() => {
         void runTick(false)
       }, 2500)
@@ -165,13 +135,11 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
               }
             })
           }
-          setStreamConnected(true)
         }
       } catch {
-        if (!cancelled) setStreamConnected(false)
+        // Keep last valid snapshot and retry on next scheduled tick
       } finally {
         if (!cancelled) {
-          setLoading(false)
           scheduleNext()
         }
       }
@@ -180,7 +148,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
         clearTimer()
-      } else if (autoRefresh) {
+      } else {
         void runTick(false)
       }
     }
@@ -191,10 +159,9 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     return () => {
       cancelled = true
       clearTimer()
-      setStreamConnected(false)
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [autoRefresh, initialData, router])
+  }, [initialData, router])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -340,12 +307,6 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
         onCloseMobile={() => closeDrawer()}
         activeNav={activeNav}
         onNavigate={handleNavigate}
-        selectedVenue={selectedVenue}
-        onSelectVenue={setSelectedVenue}
-        query={query}
-        onQuery={setQuery}
-        venueHealth={data.venueHealth}
-        accounts={data.accounts}
         totalEquity={data.summary.totalEquity}
         onSignOut={handleSignOut}
       />
@@ -368,12 +329,6 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             onQuery={setQuery}
             onExport={onExport}
             onOpenMenu={() => toggleSidebar()}
-            onRefresh={() => fetchLive(true)}
-            refreshing={refreshing || loading}
-            autoRefresh={autoRefresh}
-            streamConnected={streamConnected}
-            onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
-            alerts={data.alerts}
             onSignOut={handleSignOut}
           />
         </div>
@@ -381,7 +336,6 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
           <Overview
             data={data}
             selectedVenue={selectedVenue}
-            onSelectVenue={setSelectedVenue}
             onJumpSection={handleNavigate}
           />
           <PnlReport data={data} selectedVenue={selectedVenue} />

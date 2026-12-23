@@ -3,31 +3,16 @@
 import { useEffect, useRef, type ReactNode } from "react"
 import {
   ArrowLeftRight,
-  ChevronRight,
-  ChevronsUpDown,
   History,
   Layers,
   LayoutDashboard,
   LogOut,
   PanelLeft,
-  Pin,
   Wallet,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { PINNED_STRATEGIES, VENUE_META } from "@/lib/venues"
-import type { AccountSummary, VenueHealth, VenueId } from "@/lib/types"
 import { useLocale, usePrivacy } from "./providers"
-import { popupClass } from "./primitives"
 
 const MOVE = "duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-data-instant/sb:transition-none"
 const FADE =
@@ -44,12 +29,6 @@ type SidebarProps = {
   onCloseMobile: () => void
   activeNav: NavSection
   onNavigate: (nav: NavSection) => void
-  selectedVenue: VenueId | "all"
-  onSelectVenue: (v: VenueId | "all") => void
-  query: string
-  onQuery: (q: string) => void
-  venueHealth: VenueHealth[]
-  accounts: AccountSummary[]
   totalEquity: number
   onSignOut: () => void
 }
@@ -80,12 +59,6 @@ export function Sidebar({
   onCloseMobile,
   activeNav,
   onNavigate,
-  selectedVenue,
-  onSelectVenue,
-  query,
-  onQuery,
-  venueHealth,
-  accounts,
   totalEquity,
   onSignOut,
 }: SidebarProps) {
@@ -110,12 +83,9 @@ export function Sidebar({
     { id: "accounts", label: t.navAccounts, icon: <Wallet className="size-4 shrink-0" strokeWidth={1.5} /> },
   ]
 
-  const venues: VenueId[] = ["lighter-core", "lighter-rh", "txflow", "arcus"]
-  const healthMap = new Map(venueHealth.map((v) => [v.venue, v]))
-
-  const uniqueWallets = accounts.filter(
-    (acc, idx, arr) => arr.findIndex((x) => x.venue === acc.venue && x.address.toLowerCase() === acc.address.toLowerCase()) === idx
-  )
+  const equityLabel = hideEquity
+    ? "$••••"
+    : `$${totalEquity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
   return (
     <aside
@@ -181,7 +151,7 @@ export function Sidebar({
       </div>
 
       <nav aria-label="Main" className="flex min-h-0 w-(--as-sidebar) flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-width:none]">
-        <Section label={t.mainMenu} toggleSlot first>
+        <Section label={t.mainMenu} toggleSlot first grow>
           {navItems.map((item) => (
             <NavRow
               key={item.id}
@@ -193,167 +163,69 @@ export function Sidebar({
             />
           ))}
         </Section>
-
-        <Section label={t.venuesSection}>
-          {venues.map((vId) => {
-            const meta = VENUE_META[vId]
-            const h = healthMap.get(vId)
-            const isSelected = selectedVenue === vId
-            const dotColor =
-              h?.status === "live"
-                ? "var(--as-green)"
-                : h?.status === "degraded"
-                  ? "#d97706"
-                  : h?.status === "error"
-                    ? "var(--as-red)"
-                    : "var(--as-subtle)"
-            return (
-              <NavRow
-                key={vId}
-                collapsed={collapsed}
-                label={meta.label}
-                selected={isSelected}
-                trailing={
-                  h ? (
-                    <span className={cn("as-mono text-xs text-(--as-subtle)", FADE)}>
-                      {h.latencyMs}ms
-                    </span>
-                  ) : null
-                }
-                icon={
-                  <span className="flex size-4 shrink-0 items-center justify-center">
-                    <span className="size-2 rounded-full" style={{ background: dotColor }} />
-                  </span>
-                }
-                onClick={pick(() => onSelectVenue(isSelected ? "all" : vId))}
-              />
-            )
-          })}
-        </Section>
-
-        <Section label={t.walletsSection}>
-          {uniqueWallets.map((acc) => {
-            const selected = query.toLowerCase() === acc.address.toLowerCase()
-            return (
-              <NavRow
-                key={acc.id}
-                collapsed={collapsed}
-                label={acc.label}
-                selected={selected}
-                icon={<Wallet className="size-4 shrink-0" strokeWidth={1.5} />}
-                onClick={pick(() => onQuery(selected ? "" : acc.address))}
-              />
-            )
-          })}
-        </Section>
-
-        <Section label={t.pinnedSection} grow>
-          {PINNED_STRATEGIES.map((p) => {
-            const selected = query.toLowerCase() === p.query.toLowerCase()
-            return (
-              <NavRow
-                key={p.id}
-                collapsed={collapsed}
-                label={p.name}
-                selected={selected}
-                icon={<Pin className="size-4 shrink-0" strokeWidth={1.5} />}
-                onClick={pick(() => onQuery(selected ? "" : p.query))}
-              />
-            )
-          })}
-        </Section>
       </nav>
 
-      {/* Bottom Desk Summary + Sign out */}
+      {/* Bottom Total Equity + Sign out */}
       <div
         className={cn(
-          "w-(--as-sidebar) shrink-0 border-t border-(--as-line) p-4 transition-[padding] group-data-collapsed/sb:px-3",
+          "flex w-(--as-sidebar) shrink-0 flex-col gap-2 border-t border-(--as-line) p-4 transition-[padding] group-data-collapsed/sb:px-3",
           MOVE
         )}
       >
-        <DropdownMenu>
-          <Tooltip disabled={!collapsed}>
-            <TooltipTrigger
-              render={
-                <DropdownMenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label="Desk status"
-                      className={cn(
-                        "flex w-full cursor-pointer items-center gap-2 rounded-lg bg-(--as-surface) p-2 text-left shadow-(--as-shadow-control) outline-none",
-                        "transition-[background-color,padding] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                        "[@media(hover:hover)]:hover:bg-(--as-sunken) data-popup-open:bg-(--as-sunken)",
-                        "group-data-collapsed/sb:p-0 group-data-collapsed/sb:shadow-none group-data-collapsed/sb:hover:bg-transparent",
-                        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
-                      )}
-                    />
-                  }
-                />
-              }
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-2.5">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-(--as-sunken) text-(--as-muted)">
-                  <Wallet className="size-4" strokeWidth={1.5} />
-                </span>
-                <span className={cn("flex min-w-0 flex-col justify-center gap-1 leading-none whitespace-nowrap", FADE)}>
-                  <span className="text-sm font-medium text-(--as-ink)">
-                    {t.kpiEquity}
-                  </span>
-                  <span className="as-mono text-xs text-(--as-subtle)">
-                    {hideEquity
-                      ? "$••••"
-                      : `$${totalEquity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                  </span>
-                </span>
-              </span>
-              <ChevronsUpDown className={cn("size-4 shrink-0 text-(--as-subtle)", FADE)} strokeWidth={1.5} />
-            </TooltipTrigger>
-            <TooltipContent side="right" sideOffset={10} className="as-popup">
-              {hideEquity ? "$••••" : `$${totalEquity.toFixed(2)}`}
-            </TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent side="top" align="start" sideOffset={8} className={cn(popupClass, "w-56")}>
-            <DropdownMenuGroup>
-              <DropdownMenuLabel className="px-2.5 py-1.5 text-xs font-normal text-(--as-subtle)">{t.venuesSection}</DropdownMenuLabel>
-              {venues.map((vId) => {
-                const meta = VENUE_META[vId]
-                const h = healthMap.get(vId)
-                return (
-                  <DropdownMenuItem
-                    key={vId}
-                    className="cursor-pointer justify-between rounded-lg px-2.5 py-2 text-sm text-(--as-muted) focus:bg-(--as-sunken) focus:text-(--as-ink)"
-                    onClick={() => onSelectVenue(vId)}
-                  >
-                    <span>{meta.label}</span>
-                    <span className="flex items-center gap-1 text-xs text-(--as-subtle)">
-                      {h?.status ?? "…"}
-                      <ChevronRight className="size-3.5" strokeWidth={1.5} />
-                    </span>
-                  </DropdownMenuItem>
-                )
-              })}
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator className="bg-(--as-line)" />
-            <DropdownMenuItem
-              className="cursor-pointer rounded-lg px-2.5 py-2 text-sm font-medium text-(--as-accent-fg) focus:bg-(--as-sunken)"
-              onClick={() => {
-                onSelectVenue("all")
-                onQuery("")
-              }}
-            >
-              {t.allVenues}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator className="bg-(--as-line)" />
-            <DropdownMenuItem
-              className="cursor-pointer gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-(--as-red) focus:bg-(--as-red)/10 focus:text-(--as-red)"
-              onClick={onSignOut}
-            >
-              <LogOut className="size-4" strokeWidth={1.5} />
-              {t.signOut}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Tooltip disabled={!collapsed}>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onClick={pick(() => onNavigate("accounts"))}
+                aria-label={collapsed ? `${t.kpiEquity}: ${equityLabel}` : undefined}
+                className={cn(
+                  "flex w-full cursor-pointer items-center gap-2.5 rounded-lg bg-(--as-surface) p-2 text-left shadow-(--as-shadow-control) outline-none",
+                  "transition-[background-color,padding] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  "[@media(hover:hover)]:hover:bg-(--as-sunken)",
+                  "group-data-collapsed/sb:p-0 group-data-collapsed/sb:shadow-none group-data-collapsed/sb:hover:bg-transparent",
+                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)"
+                )}
+              />
+            }
+          >
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-(--as-sunken) text-(--as-muted)">
+              <Wallet className="size-4" strokeWidth={1.5} />
+            </span>
+            <span className={cn("flex min-w-0 flex-col justify-center gap-1 leading-none whitespace-nowrap", FADE)}>
+              <span className="text-sm font-medium text-(--as-ink)">{t.kpiEquity}</span>
+              <span className="as-mono text-xs text-(--as-subtle)">{equityLabel}</span>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={10} className="as-popup">
+            {equityLabel}
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip disabled={!collapsed}>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onClick={onSignOut}
+                aria-label={collapsed ? t.signOut : undefined}
+                className={cn(
+                  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-sm leading-none whitespace-nowrap text-(--as-muted) outline-none",
+                  "transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                  "group-data-collapsed/sb:w-8 group-data-collapsed/sb:px-2",
+                  "[@media(hover:hover)]:hover:bg-(--as-red)/10 [@media(hover:hover)]:hover:text-(--as-red)",
+                  "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--as-accent-fg)"
+                )}
+              />
+            }
+          >
+            <LogOut className="size-4 shrink-0" strokeWidth={1.5} />
+            <span className={cn("min-w-0 flex-1 truncate", FADE)}>{t.signOut}</span>
+          </TooltipTrigger>
+          <TooltipContent side="right" sideOffset={10} className="as-popup">
+            {t.signOut}
+          </TooltipContent>
+        </Tooltip>
       </div>
     </aside>
   )

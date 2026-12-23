@@ -3,10 +3,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { useTheme } from "next-themes"
-import { Bell, CalendarDays, Download, Eye, EyeOff, HelpCircle, LogOut, Menu, Moon, RefreshCw, Search, Sun } from "lucide-react"
-import { toast } from "sonner"
+import { CalendarDays, Download, Eye, EyeOff, LogOut, Menu, Moon, Search, Sun } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { DashboardAlert, DashboardPayload } from "@/lib/types"
+import type { DashboardPayload } from "@/lib/types"
 import { useLocale, usePrivacy } from "./providers"
 import { AdaptivePopover } from "./sheet"
 import { VRule, controlClass } from "./primitives"
@@ -22,11 +21,6 @@ export function TopBar({
   onQuery,
   onExport,
   onOpenMenu,
-  onRefresh,
-  refreshing,
-  autoRefresh,
-  onToggleAutoRefresh,
-  alerts,
   onSignOut,
 }: {
   data: DashboardPayload
@@ -34,12 +28,6 @@ export function TopBar({
   onQuery: (q: string) => void
   onExport: () => void
   onOpenMenu: () => void
-  onRefresh: () => void
-  refreshing: boolean
-  autoRefresh: boolean
-  streamConnected?: boolean
-  onToggleAutoRefresh: () => void
-  alerts: DashboardAlert[]
   onSignOut: () => void
 }) {
   const { locale, setLocale, t } = useLocale()
@@ -208,18 +196,6 @@ export function TopBar({
           {isDark ? <Sun className="size-4" strokeWidth={1.5} /> : <Moon className="size-4" strokeWidth={1.5} />}
         </button>
 
-        {/* Manual Sync */}
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={refreshing}
-          aria-label={t.refresh}
-          className={cn(controlClass, "max-sm:w-10 max-sm:px-0 max-sm:justify-center")}
-        >
-          <RefreshCw className={cn("size-4", refreshing && "animate-spin text-(--as-accent-fg)")} strokeWidth={1.5} />
-          <span className="max-xl:sr-only">{refreshing ? t.syncing : t.refresh}</span>
-        </button>
-
         {/* Primary Export Button */}
         <button
           type="button"
@@ -288,53 +264,6 @@ export function TopBar({
           )}
         </AdaptivePopover>
 
-        {/* Help & Settings */}
-        <AdaptivePopover
-          title={t.help}
-          tooltip={t.help}
-          className="w-64 gap-0 p-1.5"
-          trigger={
-            <button type="button" aria-label={t.help} className={iconButtonClass}>
-              <HelpCircle className="size-4" strokeWidth={1.5} />
-            </button>
-          }
-        >
-          {(phone) => (
-            <>
-              {!phone && (
-                <>
-                  <p className="px-2.5 pt-1.5 pb-1 text-xs font-normal text-(--as-subtle)">{t.keyboardShortcuts}</p>
-                  {[
-                    [t.shortcutSearch, "/"],
-                    [t.shortcutSidebar, "⌘ B"],
-                    [t.shortcutClear, "Esc"],
-                  ].map(([label, key]) => (
-                    <div key={label} className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-sm text-(--as-muted)">
-                      {label}
-                      <kbd className="rounded bg-(--as-sunken) px-1.5 py-0.5 font-sans text-xs text-(--as-ink) shadow-(--as-shadow-control)">
-                        {key}
-                      </kbd>
-                    </div>
-                  ))}
-                  <div className="my-1.5 h-px bg-(--as-line)" />
-                </>
-              )}
-              <button
-                type="button"
-                onClick={onToggleAutoRefresh}
-                className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-sm text-(--as-muted) hover:bg-(--as-sunken) hover:text-(--as-ink)"
-              >
-                <span>{t.autoRefresh}</span>
-                <span className={cn("as-mono text-xs font-medium", autoRefresh ? "text-(--as-accent-fg)" : "text-(--as-subtle)")}>
-                  {autoRefresh ? "ON" : "OFF"}
-                </span>
-              </button>
-            </>
-          )}
-        </AdaptivePopover>
-
-        <Notifications alerts={alerts} />
-
         <button
           type="button"
           onClick={onSignOut}
@@ -346,70 +275,5 @@ export function TopBar({
         </button>
       </div>
     </header>
-  )
-}
-
-function Notifications({ alerts }: { alerts: DashboardAlert[] }) {
-  const { locale, t } = useLocale()
-  const [readIds, setReadIds] = useState<Set<string>>(() => new Set())
-  const unreadCount = alerts.filter((a) => !readIds.has(a.id)).length
-
-  const markAll = (
-    <button
-      type="button"
-      disabled={unreadCount === 0}
-      onClick={() => {
-        setReadIds(new Set(alerts.map((a) => a.id)))
-        toast.success(t.allReadToast)
-      }}
-      className="cursor-pointer text-xs font-medium text-(--as-accent-fg) hover:underline disabled:cursor-default disabled:text-(--as-subtle) disabled:no-underline max-md:-mr-2 max-md:px-2 max-md:py-3 max-md:text-sm"
-    >
-      {t.markAllRead}
-    </button>
-  )
-
-  return (
-    <AdaptivePopover
-      title={t.notifications}
-      tooltip={t.notifications}
-      className="w-80 gap-0 p-1.5"
-      action={markAll}
-      trigger={
-        <button type="button" aria-label={t.notifications} className={cn(iconButtonClass, "relative")}>
-          <Bell className="size-4" strokeWidth={1.5} />
-          {unreadCount > 0 && <span aria-hidden className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-(--as-blue)" />}
-        </button>
-      }
-    >
-      {(phone) => (
-        <>
-          {!phone && (
-            <div className="flex items-center justify-between px-2.5 pt-1.5 pb-1">
-              <p className="text-xs font-normal text-(--as-subtle)">{t.notifications}</p>
-              {markAll}
-            </div>
-          )}
-          {alerts.length === 0 ? (
-            <p className="px-2.5 py-4 text-center text-xs text-(--as-muted)">{t.noAlerts}</p>
-          ) : (
-            alerts.map((n) => {
-              const isUnread = !readIds.has(n.id)
-              return (
-                <div key={n.id} className="flex flex-col gap-1 rounded-lg px-2.5 py-2 hover:bg-(--as-sunken) max-md:py-3">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-(--as-ink)">
-                      {isUnread && <span aria-hidden className="size-1.5 shrink-0 self-center rounded-full bg-(--as-blue)" />}
-                      <span className="truncate">{locale === "id" ? n.titleId : n.titleEn}</span>
-                    </span>
-                    <span className="as-mono shrink-0 text-xs text-(--as-subtle)">{n.time}</span>
-                  </div>
-                  <span className="text-xs leading-relaxed text-(--as-muted)">{locale === "id" ? n.bodyId : n.bodyEn}</span>
-                </div>
-              )
-            })
-          )}
-        </>
-      )}
-    </AdaptivePopover>
   )
 }

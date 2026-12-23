@@ -34,12 +34,10 @@ const fmtUsd = (n: number, signed = false, hidden = false) => {
 export function Overview({
   data,
   selectedVenue,
-  onSelectVenue,
   onJumpSection,
 }: {
   data: DashboardPayload
   selectedVenue: VenueId | "all"
-  onSelectVenue: (v: VenueId | "all") => void
   onJumpSection: (sec: NavSection) => void
 }) {
   const { t } = useLocale()
@@ -123,47 +121,13 @@ export function Overview({
 
   return (
     <section aria-labelledby="as-overview" className="flex flex-col gap-6 border-b border-(--as-line) bg-(--as-bg) px-6 py-6 max-md:px-4">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-1 max-md:basis-full">
-          <h1 id="as-overview" className="text-xl leading-7 font-medium text-(--as-ink)">
-            {t.overviewTitle}
-          </h1>
-          <p className="text-sm leading-5 font-normal text-(--as-muted)">
-            {t.overviewSubtitle}
-          </p>
-        </div>
-
-        {/* Quiet Venue Health Pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          {data.venueHealth.map((vh) => {
-            const active = selectedVenue === vh.venue
-            return (
-              <button
-                key={vh.venue}
-                type="button"
-                onClick={() => onSelectVenue(active ? "all" : vh.venue)}
-                className={cn(
-                  "inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-xs font-medium transition-colors duration-150",
-                  "shadow-(--as-shadow-control)",
-                  active
-                    ? "bg-(--as-primary-bg) text-(--as-primary-fg)"
-                    : "bg-(--as-surface) text-(--as-muted) hover:bg-(--as-sunken) hover:text-(--as-ink)"
-                )}
-              >
-                <span
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    vh.status === "live" ? "bg-(--as-green)" : vh.status === "degraded" ? "bg-[#d97706]" : "bg-(--as-red)"
-                  )}
-                />
-                <span>{vh.label}</span>
-                <span className={cn("as-mono text-xs", active ? "opacity-80" : "text-(--as-subtle)")}>
-                  {vh.latencyMs}ms
-                </span>
-              </button>
-            )
-          })}
-        </div>
+      <div className="flex min-w-0 flex-col gap-1">
+        <h1 id="as-overview" className="text-xl leading-7 font-medium text-(--as-ink)">
+          {t.overviewTitle}
+        </h1>
+        <p className="text-sm leading-5 font-normal text-(--as-muted)">
+          {t.overviewSubtitle}
+        </p>
       </div>
 
       {/* Unslop Stat Cards: numbers, label, and reference change only — pure flat white/graphite */}
