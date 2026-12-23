@@ -2,6 +2,7 @@ import { cookies } from "next/headers"
 import { NextResponse, type NextRequest } from "next/server"
 import { buildDashboardPayload } from "@/lib/fetchers"
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/session"
+import { resolveMonitoredWalletsFromCookies } from "@/lib/wallet-store"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 25
@@ -20,9 +21,10 @@ export async function GET(req: NextRequest) {
 
   const mode = req.nextUrl.searchParams.get("mode")
   const fast = mode === "fast" || mode === "live"
+  const { wallets, isCustom } = await resolveMonitoredWalletsFromCookies()
 
   try {
-    const payload = await buildDashboardPayload({ fast })
+    const payload = await buildDashboardPayload({ fast, accounts: wallets, isCustomWallets: isCustom })
     const body =
       mode === "live"
         ? {

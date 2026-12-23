@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
-import { isAuthConfigured, isSecureRequest, verifyDashboardPassword, verifySameOrigin } from "@/lib/auth"
+import { isAuthConfigured, isSecureRequest, verifySameOrigin } from "@/lib/auth"
+import { verifyCurrentPasswordWithStore } from "@/lib/password-store"
 import { checkLoginRateLimit, clearLoginFailures, getClientIp, recordLoginFailure } from "@/lib/rate-limit"
 import { createSessionToken, SESSION_COOKIE_NAME, SESSION_TTL_SECONDS } from "@/lib/session"
 
@@ -53,7 +54,7 @@ export async function POST(req: Request) {
     )
   }
 
-  const valid = verifyDashboardPassword(password)
+  const valid = await verifyCurrentPasswordWithStore(password)
   if (!valid) {
     await new Promise((r) => setTimeout(r, 250))
     const fail = recordLoginFailure(ip)

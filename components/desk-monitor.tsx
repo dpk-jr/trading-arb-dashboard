@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState, type ReactNode } from "react"
-import { ArrowDown, ArrowUp, ChevronDown, Copy, Filter, ListFilter } from "lucide-react"
+import { ArrowDown, ArrowUp, ChevronDown, Copy, Filter, ListFilter, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import {
@@ -12,11 +12,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import type { AccountSummary, ArbitrageRow, PositionRow, TradeRow, VenueId } from "@/lib/types"
+import type { AccountConfig, AccountSummary, ArbitrageRow, PositionRow, TradeRow, VenueId } from "@/lib/types"
 import { VENUE_META } from "@/lib/venues"
 import { useLocale, usePrivacy } from "./providers"
 import { controlClass, menuItemClass, popupClass } from "./primitives"
 import { BottomSheet, SheetClose } from "./sheet"
+import { RemoveWalletModal, WalletFormModal } from "./wallet-dialog"
 
 export type MonitorTab = "positions" | "arbitrage" | "trades" | "accounts"
 type TradeWindow = 7 | 30 | 90
@@ -48,6 +49,9 @@ export function DeskMonitor({
   arbitrage,
   trades,
   accounts,
+  configuredWallets,
+  isCustomWallets,
+  onWalletsChanged,
   selectedVenue,
   onSelectVenue,
   hasQuery,
@@ -60,6 +64,9 @@ export function DeskMonitor({
   arbitrage: ArbitrageRow[]
   trades: TradeRow[]
   accounts: AccountSummary[]
+  configuredWallets: AccountConfig[]
+  isCustomWallets: boolean
+  onWalletsChanged: (wallets: AccountConfig[], isCustom: boolean) => void
   selectedVenue: VenueId | "all"
   onSelectVenue: (v: VenueId | "all") => void
   hasQuery: boolean
@@ -569,7 +576,17 @@ export function DeskMonitor({
           onReset={resetAll}
         />
       )}
-      {activeTab === "accounts" && <AccountsView rows={filteredAccounts} filtered={filtered} onReset={resetAll} />}
+      {activeTab === "accounts" && (
+        <AccountsView
+          rows={filteredAccounts}
+          configuredWallets={configuredWallets}
+          selectedVenue={selectedVenue}
+          isCustomWallets={isCustomWallets}
+          onWalletsChanged={onWalletsChanged}
+          filtered={filtered}
+          onReset={resetAll}
+        />
+      )}
     </section>
   )
 }
@@ -1045,84 +1062,284 @@ function TradesView({
 
 /* ------------------------------------------------------------------ Accounts */
 
-function AccountsView({ rows, filtered, onReset }: { rows: AccountSummary[]; filtered: boolean; onReset: () => void }) {
+function AccountsView({
+  rows,
+  configuredWallets,
+  selectedVenue,
+  isCustomWallets,
+  onWalletsChanged,
+  filtered,
+  onReset,
+}: {
+  rows: AccountSummary[]
+  configuredWallets: AccountConfig[]
+  selectedVenue: VenueId | "all"
+  isCustomWallets: boolean
+  onWalletsChanged: (wallets: AccountConfig[], isCustom: boolean) => void
+  filtered: boolean
+  onReset: () => void
+}) {
   const { t } = useLocale()
   const { hideEquity } = usePrivacy()
-  if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
+  const [formOpen, setFormOpen] = useState(false)
+  const [editingWallet, setEditingWallet] = useState<AccountConfig | null>(null)
+  const [removingWallet, setRemovingWallet] = useState<AccountConfig | null>(null)
+  const [resetting, setResetting] = useState(false)
+
+  const configById = useMemo(() => {
+    const map = new Map<string, AccountConfig>()
+    for (const w of configuredWallets) map.set(w.id, w)
+    return map
+  }, [configuredWallets])
+
+  const configByKey = useMemo(() => {
+    const map = new Map<string, AccountConfig>()
+    for (const w of configuredWallets) map.set(`${w.venue}:${w.address.toLowerCase()}`, w)
+    return map
+  }, [configuredWallets])
+
+  const displayRows = useMemo(() => {
+    const presentKeys = new Set(rows.map((r) => `${r.venue}:${r.address.toLowerCase()}`))
+    const extras: AccountSummary[] = configuredWallets
+      .filter((w) => (selectedVenue === "all" || w.venue === selectedVenue) && !presentKeys.has(`${w.venue}:${w.address.toLowerCase()}`))
+      .map((w) => ({
+        id: w.id,
+        configId: w.id,
+        venue: w.venue,
+        venueLabel: w.venueLabel,
+        address: w.address,
+        shortAddress: w.shortAddress,
+        label: w.label,
+        equity: 0,
+        collateral: 0,
+        availableBalance: 0,
+        marginUsed: 0,
+        unrealizedPnl: 0,
+        realizedPnl: 0,
+        netDeposits: null,
+        openPositionsCount: 0,
+        openOrdersCount: 0,
+        color: w.color,
+      }))
+    return [...rows, ...extras]
+  }, [rows, configuredWallets, selectedVenue])
+
+  const resolveConfig = (a: AccountSummary): AccountConfig =>
+    (a.configId ? configById.get(a.configId) : undefined) ??
+    configByKey.get(`${a.venue}:${a.address.toLowerCase()}`) ?? {
+      id: a.configId ?? a.id,
+      venue: a.venue,
+      venueLabel: a.venueLabel,
+      address: a.address,
+      shortAddress: a.shortAddress,
+      label: a.label,
+      color: a.color,
+    }
+
+  const handleResetDefaults = async () => {
+    setResetting(true)
+    try {
+      const res = await fetch("/api/wallets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset" }),
+      })
+      const json = (await res.json()) as { wallets?: AccountConfig[]; error?: string }
+      if (!res.ok || !json.wallets) {
+        toast.error(json.error || "Failed to reset wallets")
+        return
+      }
+      toast.success(t.walletsResetDone)
+      onWalletsChanged(json.wallets, false)
+    } catch {
+      toast.error("Network error while resetting wallets")
+    } finally {
+      setResetting(false)
+    }
+  }
 
   return (
-    <>
-      <ul className="-my-2 flex flex-col md:hidden">
-        {rows.map((a) => (
-          <li key={a.id} className="flex flex-col gap-1.5 border-b border-(--as-line) py-3 text-sm last:border-b-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                <VenueDot venue={a.venue} label={a.venueLabel} />
-                <span className="truncate font-medium text-(--as-ink)">{a.label}</span>
-              </div>
-              <span className="as-mono shrink-0 font-medium text-(--as-ink)">
-                {fmtUsd(a.equity, false, hideEquity)}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-(--as-muted)">
-              <span className="as-mono">
-                {t.colAvail} {fmtUsd(a.availableBalance, false, hideEquity)} · {a.openPositionsCount} pos
-              </span>
-              <span className="as-mono">
-                <span className={cn(a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                  uPnL {fmtUsd(a.unrealizedPnl, true)}
-                </span>{" "}
-                <span className="text-(--as-subtle)">· rPnL {fmtUsd(a.realizedPnl, true, hideEquity)}</span>
-              </span>
-            </div>
-          </li>
-        ))}
-      </ul>
-
-      <div className="max-md:hidden overflow-x-auto">
-        <Table className="min-w-[780px] border-collapse text-sm">
-          <TableHeader>
-            <TableRow className="border-b border-(--as-line) hover:bg-transparent">
-              <Th>{t.colWallet}</Th>
-              <Th className="text-right">{t.colEquity}</Th>
-              <Th className="text-right">{t.colAvail}</Th>
-              <Th className="text-right">{t.colMarginUsed}</Th>
-              <Th className="text-right">{t.colAccPnl}</Th>
-              <Th className="text-right">{t.colPosOrders}</Th>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((a) => (
-              <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
-                <Td>
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-(--as-ink)">{a.label}</span>
-                      <VenueDot venue={a.venue} label={a.venueLabel} />
-                    </div>
-                    <span className="as-mono text-xs text-(--as-subtle)">{a.address}</span>
-                  </div>
-                </Td>
-                <Td className="as-mono text-right font-medium text-(--as-ink)">{fmtUsd(a.equity, false, hideEquity)}</Td>
-                <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.availableBalance, false, hideEquity)}</Td>
-                <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.marginUsed, false, hideEquity)}</Td>
-                <Td className="as-mono text-right">
-                  <div className="flex flex-col items-end gap-0.5">
-                    <span className={cn("font-medium", a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                      {fmtUsd(a.unrealizedPnl, true)}
-                    </span>
-                    <span className="text-xs text-(--as-subtle)">rPnL {fmtUsd(a.realizedPnl, true, hideEquity)}</span>
-                  </div>
-                </Td>
-                <Td className="as-mono text-right text-(--as-muted)">
-                  {a.openPositionsCount} pos · {a.openOrdersCount} ord
-                </Td>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="as-mono text-xs text-(--as-subtle)">
+          {configuredWallets.length} {t.tabAccounts.toLowerCase()}
+        </span>
+        <div className="flex items-center gap-2">
+          {isCustomWallets && (
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={() => void handleResetDefaults()}
+              className={cn(controlClass, "h-8 gap-1.5 px-2.5 text-xs disabled:opacity-50")}
+            >
+              <RotateCcw className="size-3.5" strokeWidth={1.5} />
+              <span>{t.resetWallets}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setEditingWallet(null)
+              setFormOpen(true)
+            }}
+            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-(--as-primary-bg) px-3 text-xs font-medium text-(--as-primary-fg) transition-colors hover:bg-(--as-primary-bg-hover)"
+          >
+            <Plus className="size-3.5" strokeWidth={1.75} />
+            <span>{t.addWallet}</span>
+          </button>
+        </div>
       </div>
-    </>
+
+      {displayRows.length === 0 ? (
+        <EmptyState filtered={filtered} onReset={onReset} />
+      ) : (
+        <>
+          <ul className="-my-2 flex flex-col md:hidden">
+            {displayRows.map((a) => {
+              const cfg = resolveConfig(a)
+              return (
+                <li key={a.id} className="flex flex-col gap-1.5 border-b border-(--as-line) py-3 text-sm last:border-b-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <VenueDot venue={a.venue} label={a.venueLabel} />
+                      <span className="truncate font-medium text-(--as-ink)">
+                        {a.label.match(/ (#\d+)$/) ? `${cfg.label}${a.label.match(/ (#\d+)$/)![1]}` : cfg.label}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="as-mono mr-1 font-medium text-(--as-ink)">
+                        {fmtUsd(a.equity, false, hideEquity)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`${t.editWallet} ${cfg.label}`}
+                        onClick={() => {
+                          setEditingWallet(cfg)
+                          setFormOpen(true)
+                        }}
+                        className="flex size-7 cursor-pointer items-center justify-center rounded-md text-(--as-subtle) hover:bg-(--as-sunken) hover:text-(--as-ink)"
+                      >
+                        <Pencil className="size-3.5" strokeWidth={1.5} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${t.removeWallet} ${cfg.label}`}
+                        onClick={() => setRemovingWallet(cfg)}
+                        className="flex size-7 cursor-pointer items-center justify-center rounded-md text-(--as-subtle) hover:bg-(--as-sunken) hover:text-(--as-red)"
+                      >
+                        <Trash2 className="size-3.5" strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-(--as-muted)">
+                    <span className="as-mono">
+                      {t.colAvail} {fmtUsd(a.availableBalance, false, hideEquity)} · {a.openPositionsCount} pos
+                    </span>
+                    <span className="as-mono">
+                      <span className={cn(a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                        uPnL {fmtUsd(a.unrealizedPnl, true)}
+                      </span>{" "}
+                      <span className="text-(--as-subtle)">· rPnL {fmtUsd(a.realizedPnl, true, hideEquity)}</span>
+                    </span>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+
+          <div className="max-md:hidden overflow-x-auto">
+            <Table className="min-w-[820px] border-collapse text-sm">
+              <TableHeader>
+                <TableRow className="border-b border-(--as-line) hover:bg-transparent">
+                  <Th>{t.colWallet}</Th>
+                  <Th className="text-right">{t.colEquity}</Th>
+                  <Th className="text-right">{t.colAvail}</Th>
+                  <Th className="text-right">{t.colMarginUsed}</Th>
+                  <Th className="text-right">{t.colAccPnl}</Th>
+                  <Th className="text-right">{t.colPosOrders}</Th>
+                  <Th className="text-right">{t.colActions}</Th>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {displayRows.map((a) => {
+                  const cfg = resolveConfig(a)
+                  return (
+                    <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
+                      <Td>
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-(--as-ink)">
+                              {a.label.match(/ (#\d+)$/) ? `${cfg.label}${a.label.match(/ (#\d+)$/)![1]}` : cfg.label}
+                            </span>
+                            <VenueDot venue={a.venue} label={a.venueLabel} />
+                          </div>
+                          <span className="as-mono text-xs text-(--as-subtle)">{a.address}</span>
+                        </div>
+                      </Td>
+                      <Td className="as-mono text-right font-medium text-(--as-ink)">{fmtUsd(a.equity, false, hideEquity)}</Td>
+                      <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.availableBalance, false, hideEquity)}</Td>
+                      <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.marginUsed, false, hideEquity)}</Td>
+                      <Td className="as-mono text-right">
+                        <div className="flex flex-col items-end gap-0.5">
+                          <span className={cn("font-medium", a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                            {fmtUsd(a.unrealizedPnl, true)}
+                          </span>
+                          <span className="text-xs text-(--as-subtle)">rPnL {fmtUsd(a.realizedPnl, true, hideEquity)}</span>
+                        </div>
+                      </Td>
+                      <Td className="as-mono text-right text-(--as-muted)">
+                        {a.openPositionsCount} pos · {a.openOrdersCount} ord
+                      </Td>
+                      <Td className="text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            aria-label={`${t.editWallet} ${cfg.label}`}
+                            title={t.editWallet}
+                            onClick={() => {
+                              setEditingWallet(cfg)
+                              setFormOpen(true)
+                            }}
+                            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-(--as-subtle) hover:bg-(--as-sunken) hover:text-(--as-ink)"
+                          >
+                            <Pencil className="size-3.5" strokeWidth={1.5} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`${t.removeWallet} ${cfg.label}`}
+                            title={t.removeWallet}
+                            onClick={() => setRemovingWallet(cfg)}
+                            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-(--as-subtle) hover:bg-(--as-sunken) hover:text-(--as-red)"
+                          >
+                            <Trash2 className="size-3.5" strokeWidth={1.5} />
+                          </button>
+                        </div>
+                      </Td>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </>
+      )}
+
+      <WalletFormModal
+        key={editingWallet ? `edit-${editingWallet.id}-${formOpen}` : `add-${formOpen}`}
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        initial={editingWallet}
+        onSaved={(wallets) => onWalletsChanged(wallets, true)}
+      />
+
+      <RemoveWalletModal
+        wallet={removingWallet}
+        onOpenChange={(open) => {
+          if (!open) setRemovingWallet(null)
+        }}
+        onRemoved={(wallets) => onWalletsChanged(wallets, true)}
+      />
+    </div>
   )
 }
 

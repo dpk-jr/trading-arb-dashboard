@@ -1,4 +1,10 @@
-import { createHash, scryptSync, timingSafeEqual } from "node:crypto"
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto"
+
+export function createScryptHash(password: string): string {
+  const salt = randomBytes(16).toString("hex")
+  const derived = scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 }).toString("hex")
+  return `scrypt:${salt}:${derived}`
+}
 
 export function isAuthConfigured(): boolean {
   const hasSecret = typeof process.env.AUTH_SESSION_SECRET === "string" && process.env.AUTH_SESSION_SECRET.length >= 32

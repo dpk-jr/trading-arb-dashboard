@@ -18,13 +18,13 @@ const TIMEOUT_MS = 6000
 
 type CachedMapEntry = { ts: number; rawTs: number; pnl: number; equity: number; volume?: number }
 const lighterPnlCache = new Map<
-  VenueId,
+  string,
   {
     daily: Array<Map<string, CachedMapEntry & { volume: number }>>
     hourly: Array<Map<string, CachedMapEntry & { volume: number }>>
   }
 >()
-const lighterTradesCache = new Map<VenueId, TradeRow[]>()
+const lighterTradesCache = new Map<string, TradeRow[]>()
 const lighterRealizedCache = new Map<string, number>()
 const lighterMarketsCache = new Map<
   VenueId,
@@ -45,13 +45,13 @@ const lighterAccountFallback = new Map<
 >()
 
 const arcusPnlCache = new Map<
-  VenueId,
+  string,
   {
     daily: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>>
     hourly: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>>
   }
 >()
-const arcusTradesCache = new Map<VenueId, TradeRow[]>()
+const arcusTradesCache = new Map<string, TradeRow[]>()
 
 let txflowMetaCache: {
   at: number
@@ -221,6 +221,7 @@ async function fetchLighterVenue(
   fast = false
 ) {
   const venueLabel = VENUE_META[venue].label
+  const venueCacheKey = `${venue}:${configs.map((c) => c.address.toLowerCase()).sort().join(",")}`
   const started = Date.now()
 
   const accounts: AccountSummary[] = []
@@ -308,12 +309,19 @@ async function fetchLighterVenue(
 
   acctResults.forEach((res, idx) => {
     const cfg = configs[idx]
+    const fbKey = `${venue}:${cfg.address.toLowerCase()}`
     if (res.status !== "fulfilled") {
-      const fb = lighterAccountFallback.get(cfg.id)
+      const fb = lighterAccountFallback.get(fbKey)
       if (fb && nowStart - fb.at < 180_000) {
-        accounts.push(...fb.accounts.map((a) => ({ ...a })))
-        positions.push(...fb.positions.map((p) => ({ ...p })))
-        subaccountTasks.push(...fb.subaccountTasks)
+        accounts.push(
+          ...fb.accounts.map((a) => ({
+            ...a,
+            configId: cfg.id,
+            label: a.id.includes("-") && a.label.includes("#") ? `${cfg.label} #${a.label.split("#").pop()}` : cfg.label,
+          }))
+        )
+        positions.push(...fb.positions.map((p) => ({ ...p, accountLabel: cfg.label })))
+        subaccountTasks.push(...fb.subaccountTasks.map((s) => ({ ...s, cfg })))
         if (nowStart - fb.at > 20_000) {
           errors.push(`${cfg.shortAddress}: ${res.reason?.message ?? "stale"}`)
         }
@@ -340,6 +348,7 @@ async function fetchLighterVenue(
 
       cfgAccounts.push({
         id: `${cfg.id}-${raw.index}`,
+        configId: cfg.id,
         venue,
         venueLabel,
         address: cfg.address,
@@ -393,7 +402,7 @@ async function fetchLighterVenue(
     })
 
     if (cfgAccounts.length > 0) {
-      lighterAccountFallback.set(cfg.id, {
+      lighterAccountFallback.set(fbKey, {
         at: Date.now(),
         accounts: cfgAccounts.map((a) => ({ ...a })),
         positions: cfgPositions.map((p) => ({ ...p })),
@@ -408,7 +417,7 @@ async function fetchLighterVenue(
   const now = Date.now()
   const since90d = now - 90 * 86400 * 1000
   const hour7dAgo = now - 172 * 3600 * 1000
-  const useFastCache = fast && lighterPnlCache.has(venue)
+  const useFastCache = fast && lighterPnlCache.has(venueCacheKey)
 
   async function fetchLighterTrades(cfg: AccountConfig, accountIndex: number, maxPages: number, limit: number) {
     let cursor = ""
@@ -472,12 +481,12 @@ async function fetchLighterVenue(
         return fetchLighterTrades(cfg, raw.index, 1, 25)
       })
     )
-    const cachedPnl = lighterPnlCache.get(venue)
+    const cachedPnl = lighterPnlCache.get(venueCacheKey)
     if (cachedPnl) {
       perAccountDailyMaps = cachedPnl.daily
       perAccountHourlyMaps = cachedPnl.hourly
     }
-    const prevTrades = lighterTradesCache.get(venue)
+    const prevTrades = lighterTradesCache.get(venueCacheKey)
     if (prevTrades) {
       trades = mergeTradesById(trades, prevTrades)
     }
@@ -543,10 +552,10 @@ async function fetchLighterVenue(
       })
     )
     if (perAccountDailyMaps.length > 0 || perAccountHourlyMaps.length > 0) {
-      lighterPnlCache.set(venue, { daily: perAccountDailyMaps, hourly: perAccountHourlyMaps })
+      lighterPnlCache.set(venueCacheKey, { daily: perAccountDailyMaps, hourly: perAccountHourlyMaps })
     }
     if (trades.length > 0) {
-      lighterTradesCache.set(venue, trades)
+      lighterTradesCache.set(venueCacheKey, trades)
     }
   }
 
@@ -795,6 +804,7 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
 
       accounts.push({
         id: cfg.id,
+        configId: cfg.id,
         venue,
         venueLabel,
         address: cfg.address,
@@ -981,6 +991,7 @@ type ArcusMarketRaw = {
 async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
   const venue: VenueId = "arcus"
   const venueLabel = VENUE_META[venue].label
+  const venueCacheKey = `${venue}:${configs.map((c) => c.address.toLowerCase()).sort().join(",")}`
   const started = Date.now()
 
   const accounts: AccountSummary[] = []
@@ -991,7 +1002,7 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
   const marketLegs: ArbitrageLeg[] = []
   const errors: string[] = []
 
-  const useCachedPort = fast && arcusPnlCache.has(venue)
+  const useCachedPort = fast && arcusPnlCache.has(venueCacheKey)
   const since90d = Date.now() - 90 * 86400 * 1000
 
   const [mktRes, ...acctBundles] = await Promise.all([
@@ -1166,6 +1177,7 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
 
       accounts.push({
         id: cfg.id,
+        configId: cfg.id,
         venue,
         venueLabel,
         address: cfg.address,
@@ -1214,21 +1226,21 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
   }
 
   if (useCachedPort) {
-    const cachedPnl = arcusPnlCache.get(venue)
+    const cachedPnl = arcusPnlCache.get(venueCacheKey)
     if (cachedPnl) {
       perAccountDailyMaps = cachedPnl.daily
       perAccountHourlyMaps = cachedPnl.hourly
     }
-    const prevTrades = arcusTradesCache.get(venue)
+    const prevTrades = arcusTradesCache.get(venueCacheKey)
     if (prevTrades) {
       trades = mergeTradesById(trades, prevTrades)
     }
   } else {
     if (perAccountDailyMaps.length > 0 || perAccountHourlyMaps.length > 0) {
-      arcusPnlCache.set(venue, { daily: perAccountDailyMaps, hourly: perAccountHourlyMaps })
+      arcusPnlCache.set(venueCacheKey, { daily: perAccountDailyMaps, hourly: perAccountHourlyMaps })
     }
     if (trades.length > 0) {
-      arcusTradesCache.set(venue, trades)
+      arcusTradesCache.set(venueCacheKey, trades)
     }
   }
 
@@ -1455,44 +1467,65 @@ const DEFAULT_OVERLAP_SYMBOLS = new Set([
 ])
 let cachedOverlapSymbols = new Set<string>(DEFAULT_OVERLAP_SYMBOLS)
 let lastFullHistoryAt = 0
+let lastFullHistoryKey = ""
 const HISTORY_CACHE_TTL_MS = 60_000
-let inflightFull: Promise<DashboardPayload> | null = null
-let inflightFast: Promise<DashboardPayload> | null = null
+const inflightFullMap = new Map<string, Promise<DashboardPayload>>()
+const inflightFastMap = new Map<string, Promise<DashboardPayload>>()
 const settledTailAnchor = new Map<string, { pnl: number; eq: number }>()
 
 /* ------------------------------------------------------------------ Main Aggregator */
 
-export async function buildDashboardPayload(opts?: { fast?: boolean }): Promise<DashboardPayload> {
+export async function buildDashboardPayload(opts?: {
+  fast?: boolean
+  accounts?: AccountConfig[]
+  isCustomWallets?: boolean
+}): Promise<DashboardPayload> {
+  const activeConfigs = opts?.accounts ?? MONITORED_ACCOUNTS
+  const isCustomWallets = Boolean(opts?.isCustomWallets)
+  const accountsSig = activeConfigs
+    .map((a) => `${a.venue}:${a.address.toLowerCase()}:${a.label}`)
+    .sort()
+    .join("|")
+
   const now = Date.now()
   const useFast = Boolean(
     opts?.fast &&
+      accountsSig === lastFullHistoryKey &&
       now - lastFullHistoryAt < HISTORY_CACHE_TTL_MS &&
-      lighterPnlCache.size >= 2 &&
-      arcusPnlCache.size >= 1
+      lighterPnlCache.size >= 1
   )
 
   if (useFast) {
-    if (inflightFast) return inflightFast
-    inflightFast = buildDashboardPayloadInner(true).finally(() => {
-      inflightFast = null
+    const existing = inflightFastMap.get(accountsSig)
+    if (existing) return existing
+    const req = buildDashboardPayloadInner(true, activeConfigs, isCustomWallets, accountsSig).finally(() => {
+      inflightFastMap.delete(accountsSig)
     })
-    return inflightFast
+    inflightFastMap.set(accountsSig, req)
+    return req
   }
 
-  if (inflightFull) return inflightFull
-  inflightFull = buildDashboardPayloadInner(false).finally(() => {
-    inflightFull = null
+  const existingFull = inflightFullMap.get(accountsSig)
+  if (existingFull) return existingFull
+  const reqFull = buildDashboardPayloadInner(false, activeConfigs, isCustomWallets, accountsSig).finally(() => {
+    inflightFullMap.delete(accountsSig)
   })
-  return inflightFull
+  inflightFullMap.set(accountsSig, reqFull)
+  return reqFull
 }
 
-async function buildDashboardPayloadInner(useFast: boolean): Promise<DashboardPayload> {
+async function buildDashboardPayloadInner(
+  useFast: boolean,
+  activeConfigs: AccountConfig[],
+  isCustomWallets: boolean,
+  accountsSig: string
+): Promise<DashboardPayload> {
   const started = Date.now()
 
-  const coreAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "lighter-core")
-  const rhAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "lighter-rh")
-  const txflowAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "txflow")
-  const arcusAccounts = MONITORED_ACCOUNTS.filter((a) => a.venue === "arcus")
+  const coreAccounts = activeConfigs.filter((a) => a.venue === "lighter-core")
+  const rhAccounts = activeConfigs.filter((a) => a.venue === "lighter-rh")
+  const txflowAccounts = activeConfigs.filter((a) => a.venue === "txflow")
+  const arcusAccounts = activeConfigs.filter((a) => a.venue === "arcus")
 
   // Kick off all 4 venues simultaneously in parallel for minimal venue-to-dashboard latency
   const [coreRes, rhRes, arcusRes, txflowRes] = await Promise.all([
@@ -1504,6 +1537,7 @@ async function buildDashboardPayloadInner(useFast: boolean): Promise<DashboardPa
 
   if (!useFast) {
     lastFullHistoryAt = Date.now()
+    lastFullHistoryKey = accountsSig
   }
 
   const discovered = new Set<string>(DEFAULT_OVERLAP_SYMBOLS)
@@ -1556,10 +1590,11 @@ async function buildDashboardPayloadInner(useFast: boolean): Promise<DashboardPa
   ]
 
   const getSettledAnchor = (key: string, liveRealized: number, liveEqNoUpnl: number) => {
-    if (!useFast || !settledTailAnchor.has(key)) {
-      settledTailAnchor.set(key, { pnl: liveRealized, eq: liveEqNoUpnl })
+    const scopedKey = `${accountsSig}:${key}`
+    if (!useFast || !settledTailAnchor.has(scopedKey)) {
+      settledTailAnchor.set(scopedKey, { pnl: liveRealized, eq: liveEqNoUpnl })
     }
-    return settledTailAnchor.get(key)!
+    return settledTailAnchor.get(scopedKey)!
   }
 
   const buildSeriesSet = (
@@ -1679,6 +1714,8 @@ async function buildDashboardPayloadInner(useFast: boolean): Promise<DashboardPa
   return {
     generatedAt: Date.now(),
     syncLatencyMs: Date.now() - started,
+    configuredWallets: activeConfigs,
+    isCustomWallets,
     summary: {
       totalEquity,
       totalCollateral,

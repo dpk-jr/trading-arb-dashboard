@@ -1,7 +1,9 @@
 "use client"
 
 import type { ReactElement, ReactNode } from "react"
+import { Dialog } from "@base-ui/react/dialog"
 import { Drawer } from "@base-ui/react/drawer"
+import { X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { BREAKPOINTS, useMediaQuery } from "@/lib/use-media-query"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -65,6 +67,69 @@ export function BottomSheet({ title, open, onOpenChange, trigger, footer, action
 }
 
 export const SheetClose = Drawer.Close
+
+export function AdaptiveModal({
+  title,
+  description,
+  open,
+  onOpenChange,
+  footer,
+  children,
+}: {
+  title: string
+  description?: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  footer?: ReactNode
+  children: ReactNode
+}) {
+  const phone = useIsPhone()
+
+  if (phone) {
+    return (
+      <BottomSheet title={title} open={open} onOpenChange={onOpenChange} footer={footer}>
+        <div className="px-2 pb-2">
+          {description && <p className="mb-3 text-xs text-(--as-muted)">{description}</p>}
+          {children}
+        </div>
+      </BottomSheet>
+    )
+  }
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-[60] bg-(--bg-overlay) transition-opacity duration-200 data-starting-style:opacity-0 data-ending-style:opacity-0" />
+        <Dialog.Viewport className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+          <Dialog.Popup
+            className={cn(
+              popupClass,
+              "w-full max-w-[440px] p-5 outline-none transition-[transform,opacity] duration-200",
+              "data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0"
+            )}
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <Dialog.Title className="text-base font-semibold text-(--as-ink)">{title}</Dialog.Title>
+                {description && (
+                  <Dialog.Description className="mt-1 text-xs text-(--as-muted)">{description}</Dialog.Description>
+                )}
+              </div>
+              <Dialog.Close
+                aria-label="Close"
+                className="-m-1 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-(--as-subtle) hover:bg-(--as-sunken) hover:text-(--as-ink)"
+              >
+                <X className="size-4" strokeWidth={1.5} />
+              </Dialog.Close>
+            </div>
+            <div>{children}</div>
+            {footer && <div className="mt-5 flex items-center justify-end gap-2 border-t border-(--as-line) pt-4">{footer}</div>}
+          </Dialog.Popup>
+        </Dialog.Viewport>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
 
 export function AdaptivePopover({
   title,

@@ -1,6 +1,7 @@
 import { cookies } from "next/headers"
 import { buildDashboardPayload } from "@/lib/fetchers"
 import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/session"
+import { resolveMonitoredWalletsFromCookies } from "@/lib/wallet-store"
 
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
@@ -24,6 +25,7 @@ export async function GET(req: Request) {
     })
   }
 
+  const { wallets, isCustom } = await resolveMonitoredWalletsFromCookies()
   const encoder = new TextEncoder()
 
   const stream = new ReadableStream<Uint8Array>({
@@ -55,7 +57,11 @@ export async function GET(req: Request) {
         try {
           const isFull = tickIndex === 0 || tickIndex % 24 === 0
           tickIndex++
-          const payload = await buildDashboardPayload({ fast: !isFull })
+          const payload = await buildDashboardPayload({
+            fast: !isFull,
+            accounts: wallets,
+            isCustomWallets: isCustom,
+          })
           if (closed) return
           const outgoing = isFull
             ? payload

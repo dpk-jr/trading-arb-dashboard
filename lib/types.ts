@@ -23,6 +23,7 @@ export type VenueHealth = {
 
 export type AccountSummary = {
   id: string
+  configId?: string
   venue: VenueId
   venueLabel: string
   address: string
@@ -142,6 +143,8 @@ export type DashboardAlert = {
 export type DashboardPayload = {
   generatedAt: number
   syncLatencyMs?: number
+  configuredWallets?: AccountConfig[]
+  isCustomWallets?: boolean
   summary: {
     totalEquity: number
     totalCollateral: number

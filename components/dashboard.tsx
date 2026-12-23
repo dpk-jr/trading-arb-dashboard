@@ -5,13 +5,15 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { BREAKPOINTS, useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
-import type { DashboardPayload, VenueId } from "@/lib/types"
+import type { AccountConfig, DashboardPayload, VenueId } from "@/lib/types"
+import { MONITORED_ACCOUNTS } from "@/lib/venues"
 import { useLocale } from "./providers"
 import { Sidebar, type NavSection } from "./sidebar"
 import { TopBar } from "./top-bar"
 import { Overview } from "./overview"
 import { PnlReport } from "./pnl-report"
 import { DeskMonitor, type MonitorTab } from "./desk-monitor"
+import { SettingsDialog } from "./settings-dialog"
 
 const EMPTY_PAYLOAD: DashboardPayload = {
   generatedAt: Date.now(),
@@ -47,11 +49,14 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   const isDesktop = useMediaQuery(BREAKPOINTS.lg, true)
   const [collapsed, setCollapsed] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [instant, setInstant] = useState(false)
   const mobileOpen = drawerOpen && !isDesktop
 
   const [data, setData] = useState<DashboardPayload>(initialData ?? EMPTY_PAYLOAD)
   const hasPositionsRef = useRef((initialData?.positions.length ?? 0) > 0)
+  const triggerFullSyncRef = useRef<(() => void) | null>(null)
+  const syncEpochRef = useRef(0)
 
   const [activeNav, setActiveNav] = useState<NavSection>("overview")
   const [activeTab, setActiveTab] = useState<MonitorTab>("positions")
@@ -105,6 +110,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
 
     const runTick = async (forceFull: boolean) => {
       if (cancelled) return
+      const myEpoch = syncEpochRef.current
       const isFull = forceFull || tickCount === 0 || tickCount % 24 === 0
       tickCount++
       try {
@@ -116,7 +122,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
           router.refresh()
           return
         }
-        if (res.ok && !cancelled) {
+        if (res.ok && !cancelled && myEpoch === syncEpochRef.current) {
           const incoming = (await res.json()) as DashboardPayload
           hasPositionsRef.current = incoming.positions.length > 0
           if (isFull) {
@@ -148,6 +154,11 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
       }
     }
 
+    triggerFullSyncRef.current = () => {
+      clearTimer()
+      void runTick(true)
+    }
+
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
         clearTimer()
@@ -161,6 +172,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
 
     return () => {
       cancelled = true
+      triggerFullSyncRef.current = null
       clearTimer()
       document.removeEventListener("visibilitychange", onVisibility)
     }
@@ -299,6 +311,32 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     toast.success(t.exportedRows(lines.length), { description: filename })
   }
 
+  const handleWalletsChanged = useCallback((wallets: AccountConfig[], isCustom: boolean) => {
+    syncEpochRef.current++
+    const byId = new Map(wallets.map((w) => [w.id, w]))
+    const byKey = new Map(wallets.map((w) => [`${w.venue}:${w.address.toLowerCase()}`, w]))
+    setData((prev) => ({
+      ...prev,
+      configuredWallets: wallets,
+      isCustomWallets: isCustom,
+      accounts: prev.accounts
+        .map((a) => {
+          const match = (a.configId ? byId.get(a.configId) : undefined) ?? byKey.get(`${a.venue}:${a.address.toLowerCase()}`)
+          if (!match) return null
+          const subMatch = a.label.match(/ (#\d+)$/)
+          return {
+            ...a,
+            configId: match.id,
+            venueLabel: match.venueLabel,
+            label: subMatch ? `${match.label}${subMatch[1]}` : match.label,
+            color: match.color,
+          }
+        })
+        .filter((a): a is NonNullable<typeof a> => a !== null),
+    }))
+    triggerFullSyncRef.current?.()
+  }, [])
+
   return (
     <div className="assetora flex h-dvh w-full overflow-hidden">
       <Sidebar
@@ -331,6 +369,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             onQuery={setQuery}
             onExport={onExport}
             onOpenMenu={() => toggleSidebar()}
+            onOpenSettings={() => setSettingsOpen(true)}
             onSignOut={handleSignOut}
           />
         </div>
@@ -349,6 +388,9 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             arbitrage={filteredArbitrage}
             trades={filteredTrades}
             accounts={filteredAccounts}
+            configuredWallets={data.configuredWallets ?? MONITORED_ACCOUNTS}
+            isCustomWallets={Boolean(data.isCustomWallets)}
+            onWalletsChanged={handleWalletsChanged}
             selectedVenue={selectedVenue}
             onSelectVenue={setSelectedVenue}
             hasQuery={!!query}
@@ -359,6 +401,12 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
           />
         </main>
       </div>
+
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        onOpenWallets={() => handleNavigate("accounts")}
+      />
     </div>
   )
 }

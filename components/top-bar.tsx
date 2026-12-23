@@ -13,6 +13,7 @@ import {
   Menu,
   Moon,
   Search,
+  Settings,
   Sun,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -39,6 +40,7 @@ export function TopBar({
   onQuery,
   onExport,
   onOpenMenu,
+  onOpenSettings,
   onSignOut,
 }: {
   data: DashboardPayload
@@ -46,6 +48,7 @@ export function TopBar({
   onQuery: (q: string) => void
   onExport: () => void
   onOpenMenu: () => void
+  onOpenSettings: () => void
   onSignOut: () => void
 }) {
   const { locale, setLocale, t } = useLocale()
@@ -291,6 +294,16 @@ export function TopBar({
 
           <button
             type="button"
+            onClick={onOpenSettings}
+            aria-label={t.settingsTitle}
+            title={t.settingsTitle}
+            className={iconButtonClass}
+          >
+            <Settings className="size-4" strokeWidth={1.5} />
+          </button>
+
+          <button
+            type="button"
             onClick={onSignOut}
             aria-label={t.signOut}
             title={t.signOut}
@@ -331,6 +344,10 @@ export function TopBar({
                 <Moon className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
               )}
               <span>{isDark ? t.themeLight : t.themeDark}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem className={menuItemClass} onClick={onOpenSettings}>
+              <Settings className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
+              <span>{t.settingsTitle}</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator className="bg-(--as-line)" />
             <DropdownMenuItem className={cn(menuItemClass, "text-(--as-red)")} onClick={onSignOut}>
