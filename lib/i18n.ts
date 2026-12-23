@@ -184,6 +184,8 @@ export const DICT = {
     hashCopied: "Password hash copied",
     manageWalletsHint: "Manage tracked wallets",
     openWalletsTab: "Open Wallets tab",
+    touchInspectHint: "Tap or slide chart to inspect",
+    clearInspect: "Latest",
   },
   id: {
     brand: "Trading Arb",
@@ -368,6 +370,8 @@ export const DICT = {
     hashCopied: "Hash password disalin",
     manageWalletsHint: "Kelola daftar wallet terpantau",
     openWalletsTab: "Buka tab Wallet",
+    touchInspectHint: "Ketuk atau geser grafik untuk detail",
+    clearInspect: "Terbaru",
   },
 } as const
 

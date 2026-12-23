@@ -61,13 +61,14 @@ export interface CrosshairOptions {
   render?: (i: number, tip: HTMLElement) => void
   plot: [number, number, number, number]
   gap?: number
+  touchPin?: boolean
   onMove?: (i: number | null) => void
   say?: (i: number) => string
 }
 
 export interface CrosshairApi {
   show(i: number): void
-  hide(): void
+  hide(opts?: { grace?: number }): void
   refresh(): void
   destroy(): void
 }

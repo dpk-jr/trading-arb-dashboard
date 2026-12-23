@@ -325,6 +325,7 @@ export function PnlReport({
       guide: guideEl,
       dots: [dotEl],
       tip: tipEl,
+      touchPin: true,
       at(i) {
         const cur = ctrlRef.current
         const st = liveRef.current
@@ -437,6 +438,7 @@ export function PnlReport({
     }
 
     const onDown = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return
       if (e.button !== 0 && e.pointerType === "mouse") return
       const idx = getClientIdx(e.clientX)
       if (idx === null || !ctrlRef.current) return
@@ -449,7 +451,8 @@ export function PnlReport({
       setDragRange(null)
     }
 
-    const onLeave = () => {
+    const onLeave = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return
       setHoverIdx(null)
       endDrag()
     }
@@ -661,7 +664,7 @@ export function PnlReport({
                 {VENUE_META[selectedVenue].label}
               </span>
             )}
-            <span className="as-mono min-w-0 truncate text-xs text-(--as-subtle)">
+            <span className="as-mono min-w-0 truncate text-xs text-(--as-subtle) max-md:hidden">
               {activeTimestampLabel ?? ""}
             </span>
           </div>
@@ -670,7 +673,7 @@ export function PnlReport({
             <div
               role="group"
               aria-label="Chart metric"
-              className="inline-grid h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:grid max-md:h-9 max-md:w-full max-md:grid-cols-4 md:inline-flex"
+              className="inline-grid h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:grid max-md:h-10 max-md:w-full max-md:grid-cols-4 md:inline-flex"
             >
               {(
                 [
@@ -685,7 +688,7 @@ export function PnlReport({
                   type="button"
                   onClick={() => setMetric(id)}
                   className={cn(
-                    "cursor-pointer truncate rounded-md px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap transition-colors max-md:px-1",
+                    "cursor-pointer truncate rounded-md px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap transition-colors max-md:h-9 max-md:px-1",
                     metric === id ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
                   )}
                 >
@@ -697,7 +700,7 @@ export function PnlReport({
             <div
               role="group"
               aria-label="Timeframe"
-              className="inline-grid h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:grid max-md:h-9 max-md:w-full max-md:grid-cols-4 md:inline-flex"
+              className="inline-grid h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:grid max-md:h-10 max-md:w-full max-md:grid-cols-4 md:inline-flex"
             >
               {timeframes.map((tf) => (
                 <button
@@ -705,7 +708,7 @@ export function PnlReport({
                   type="button"
                   onClick={() => setTimeframe(tf)}
                   className={cn(
-                    "as-mono cursor-pointer rounded-md px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap transition-colors max-md:px-1",
+                    "as-mono cursor-pointer rounded-md px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap transition-colors max-md:h-9 max-md:px-1",
                     timeframe === tf
                       ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
                       : "text-(--as-muted) hover:text-(--as-ink)"
@@ -767,10 +770,48 @@ export function PnlReport({
             </div>
           )}
         </div>
+
+        {/* Dedicated Touch Readout Strip on Mobile (keeps numbers clearly readable above finger) */}
+        <div className="flex h-7 items-center justify-between gap-2 rounded-lg bg-(--as-sunken) px-2.5 text-[11px] md:hidden">
+          {hoverIdx !== null && points[hoverIdx] ? (
+            <>
+              <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
+                <span className="as-mono shrink-0 font-medium text-(--as-ink)">
+                  {fmtTimestamp(points[hoverIdx], timeframe, locale)}
+                </span>
+                <span
+                  className={cn(
+                    "as-mono truncate",
+                    points[hoverIdx].dailyPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)"
+                  )}
+                >
+                  {timeframe === "24H" || timeframe === "7D" ? "Δ" : t.seriesDaily}:{" "}
+                  {fmtCurrency(points[hoverIdx].dailyPnl, true, false)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => ctrlRef.current?.ch.hide({ grace: 0 })}
+                className="shrink-0 cursor-pointer rounded bg-(--as-surface) px-2 py-0.5 text-[11px] font-medium text-(--as-accent-fg) shadow-xs"
+              >
+                {t.clearInspect}
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="truncate text-(--as-subtle)">{t.touchInspectHint}</span>
+              {points.at(-1) && (
+                <span className="as-mono shrink-0 text-(--as-subtle)">
+                  {fmtTimestamp(points.at(-1)!, timeframe, locale)}
+                </span>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* Motion-orchestrated interactive SVG chart — fits 100% cleanly on both mobile & desktop */}
-      <div className="cm-chart relative w-full">
+      <div className="cm-chart relative w-full select-none">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${viewW} ${viewH}`}
