@@ -3,12 +3,30 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { useTheme } from "next-themes"
-import { CalendarDays, Download, Eye, EyeOff, LogOut, Menu, Moon, Search, Sun } from "lucide-react"
+import {
+  CalendarDays,
+  Download,
+  EllipsisVertical,
+  Eye,
+  EyeOff,
+  LogOut,
+  Menu,
+  Moon,
+  Search,
+  Sun,
+} from "lucide-react"
 import { cn } from "@/lib/utils"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import type { DashboardPayload } from "@/lib/types"
 import { useLocale, usePrivacy } from "./providers"
 import { AdaptivePopover } from "./sheet"
-import { VRule, controlClass } from "./primitives"
+import { VRule, controlClass, menuItemClass, popupClass } from "./primitives"
 import { BrandMark } from "./sidebar"
 import { PnlCalendar, getLatestMonthPnl } from "./pnl-calendar"
 
@@ -69,12 +87,17 @@ export function TopBar({
   })}`
 
   return (
-    <header className="relative flex h-16 shrink-0 items-center justify-between gap-4 border-b border-(--as-line) bg-(--as-surface) px-6 max-md:gap-2 max-md:px-3">
-      <div className="flex min-w-0 items-center gap-3 max-md:gap-2">
+    <header className="relative flex h-16 shrink-0 items-center justify-between gap-4 border-b border-(--as-line) bg-(--as-surface) px-6 max-md:gap-2 max-md:px-4">
+      <div className="flex min-w-0 items-center gap-2.5">
         <button type="button" aria-label="Open menu" onClick={onOpenMenu} className={cn(iconButtonClass, "lg:hidden")}>
           <Menu className="size-4" strokeWidth={1.5} />
         </button>
-        <BrandMark className="hidden sm:block lg:hidden" />
+        <div className="flex shrink-0 items-center gap-1.5 lg:hidden">
+          <BrandMark />
+          <span className="text-[13px] font-medium tracking-tight whitespace-nowrap text-(--as-ink) max-[359px]:hidden md:hidden">
+            {t.brand}
+          </span>
+        </div>
 
         <div
           className={cn(
@@ -135,6 +158,7 @@ export function TopBar({
         </div>
       </div>
 
+      {/* Right actions ordered by frequency: Search (mobile) · PnL Calendar · Hide Equity · Export | EN/ID · Theme · Sign out */}
       <div className="flex shrink-0 items-center gap-2 max-sm:gap-1.5">
         <button
           type="button"
@@ -150,72 +174,7 @@ export function TopBar({
           {query && <span aria-hidden className="absolute top-2 right-2 size-1.5 rounded-full bg-(--as-blue)" />}
         </button>
 
-        {/* Hide / Show Equity & Net PnL Toggle */}
-        <button
-          type="button"
-          onClick={toggleHideEquity}
-          aria-label={hideEquity ? t.showEquity : t.hideEquity}
-          aria-pressed={hideEquity}
-          title={hideEquity ? t.showEquity : t.hideEquity}
-          className={cn(iconButtonClass, hideEquity && "bg-(--as-sunken) text-(--as-accent-fg)")}
-        >
-          {hideEquity ? <EyeOff className="size-4" strokeWidth={1.5} /> : <Eye className="size-4" strokeWidth={1.5} />}
-        </button>
-
-        {/* Language Toggle EN / ID */}
-        <div
-          role="group"
-          aria-label="Language"
-          className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-9 max-sm:h-8"
-        >
-          {(["en", "id"] as const).map((lang) => (
-            <button
-              key={lang}
-              type="button"
-              onClick={() => setLocale(lang)}
-              className={cn(
-                "cursor-pointer rounded-md px-2 py-1 text-xs font-medium uppercase transition-colors max-sm:px-1.5",
-                locale === lang
-                  ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
-                  : "text-(--as-subtle) hover:text-(--as-ink)"
-              )}
-            >
-              {lang}
-            </button>
-          ))}
-        </div>
-
-        {/* Light / Dark Mode Toggle */}
-        <button
-          type="button"
-          onClick={() => setTheme(isDark ? "light" : "dark")}
-          aria-label={isDark ? t.themeLight : t.themeDark}
-          title={isDark ? t.themeLight : t.themeDark}
-          className={iconButtonClass}
-        >
-          {isDark ? <Sun className="size-4" strokeWidth={1.5} /> : <Moon className="size-4" strokeWidth={1.5} />}
-        </button>
-
-        {/* Primary Export Button */}
-        <button
-          type="button"
-          onClick={onExport}
-          aria-label={t.exportCsv}
-          className={cn(
-            "flex h-8 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--as-primary-bg) px-3 text-sm leading-none font-medium text-(--as-primary-fg) outline-none",
-            "transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]",
-            "[@media(hover:hover)]:hover:bg-(--as-primary-bg-hover)",
-            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)",
-            "max-md:h-9 max-sm:size-8 max-sm:px-0"
-          )}
-        >
-          <Download className="size-4" strokeWidth={1.5} />
-          <span className="max-xl:sr-only">{t.exportCsv}</span>
-        </button>
-
-        <VRule className="max-md:hidden" />
-
-        {/* Extension-style PnL Calendar Toggle (Top-Right) */}
+        {/* Extension-style PnL Calendar Toggle */}
         <AdaptivePopover
           title={t.pnlCalendarTitle}
           tooltip={t.pnlCalendarTitle}
@@ -229,14 +188,14 @@ export function TopBar({
               aria-expanded={calendarOpen}
               className={cn(
                 controlClass,
-                "gap-1.5 px-2.5 max-md:h-9 max-sm:size-8 max-sm:px-0 max-sm:justify-center",
+                "gap-1.5 px-2.5 max-md:h-9 max-sm:h-8 max-sm:px-2",
                 calendarOpen && "bg-(--as-sunken) ring-1 ring-(--as-accent-fg)"
               )}
             >
-              <CalendarDays className="size-4 text-(--as-accent-fg)" strokeWidth={1.5} />
+              <CalendarDays className="size-4 shrink-0 text-(--as-accent-fg)" strokeWidth={1.5} />
               <span
                 className={cn(
-                  "as-mono text-xs font-medium max-sm:sr-only",
+                  "as-mono text-xs font-medium",
                   latestMonthPnl > 0.005
                     ? "text-(--as-green)"
                     : latestMonthPnl < -0.005
@@ -264,15 +223,122 @@ export function TopBar({
           )}
         </AdaptivePopover>
 
+        {/* Hide / Show Equity & Net PnL Toggle */}
         <button
           type="button"
-          onClick={onSignOut}
-          aria-label={t.signOut}
-          title={t.signOut}
-          className={iconButtonClass}
+          onClick={toggleHideEquity}
+          aria-label={hideEquity ? t.showEquity : t.hideEquity}
+          aria-pressed={hideEquity}
+          title={hideEquity ? t.showEquity : t.hideEquity}
+          className={cn(iconButtonClass, hideEquity && "bg-(--as-sunken) text-(--as-accent-fg)")}
         >
-          <LogOut className="size-4" strokeWidth={1.5} />
+          {hideEquity ? <EyeOff className="size-4" strokeWidth={1.5} /> : <Eye className="size-4" strokeWidth={1.5} />}
         </button>
+
+        {/* Desktop & Tablet (sm+) Inline Controls */}
+        <div className="hidden items-center gap-2 sm:flex">
+          <button
+            type="button"
+            onClick={onExport}
+            aria-label={t.exportCsv}
+            className={cn(
+              "flex h-8 cursor-pointer items-center justify-center gap-2 rounded-lg bg-(--as-primary-bg) px-3 text-sm leading-none font-medium text-(--as-primary-fg) outline-none",
+              "transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]",
+              "[@media(hover:hover)]:hover:bg-(--as-primary-bg-hover)",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)",
+              "max-md:h-9"
+            )}
+          >
+            <Download className="size-4" strokeWidth={1.5} />
+            <span className="max-xl:sr-only">{t.exportCsv}</span>
+          </button>
+
+          <VRule />
+
+          {/* Language Toggle EN / ID */}
+          <div
+            role="group"
+            aria-label="Language"
+            className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-9"
+          >
+            {(["en", "id"] as const).map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                onClick={() => setLocale(lang)}
+                className={cn(
+                  "cursor-pointer rounded-md px-2 py-1 text-xs font-medium uppercase transition-colors",
+                  locale === lang
+                    ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
+                    : "text-(--as-subtle) hover:text-(--as-ink)"
+                )}
+              >
+                {lang}
+              </button>
+            ))}
+          </div>
+
+          {/* Light / Dark Mode Toggle */}
+          <button
+            type="button"
+            onClick={() => setTheme(isDark ? "light" : "dark")}
+            aria-label={isDark ? t.themeLight : t.themeDark}
+            title={isDark ? t.themeLight : t.themeDark}
+            className={iconButtonClass}
+          >
+            {isDark ? <Sun className="size-4" strokeWidth={1.5} /> : <Moon className="size-4" strokeWidth={1.5} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onSignOut}
+            aria-label={t.signOut}
+            title={t.signOut}
+            className={iconButtonClass}
+          >
+            <LogOut className="size-4" strokeWidth={1.5} />
+          </button>
+        </div>
+
+        {/* Phone (< sm) Overflow Menu for Secondary Actions to keep TopBar clean & balanced */}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <button
+                type="button"
+                aria-label="More options"
+                className={cn(iconButtonClass, "sm:hidden")}
+              />
+            }
+          >
+            <EllipsisVertical className="size-4" strokeWidth={1.5} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={8} className={cn(popupClass, "w-48")}>
+            <DropdownMenuItem className={menuItemClass} onClick={onExport}>
+              <Download className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
+              <span>{t.exportCsv}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem className={menuItemClass} onClick={() => setLocale(locale === "en" ? "id" : "en")}>
+              <span className="as-mono flex size-4 items-center justify-center text-[11px] font-semibold uppercase text-(--as-accent-fg)">
+                {locale}
+              </span>
+              <span>{locale === "en" ? "Bahasa Indonesia" : "English"}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem className={menuItemClass} onClick={() => setTheme(isDark ? "light" : "dark")}>
+              {isDark ? (
+                <Sun className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
+              ) : (
+                <Moon className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
+              )}
+              <span>{isDark ? t.themeLight : t.themeDark}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator className="bg-(--as-line)" />
+            <DropdownMenuItem className={cn(menuItemClass, "text-(--as-red)")} onClick={onSignOut}>
+              <LogOut className="size-4" strokeWidth={1.5} />
+              <span>{t.signOut}</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </header>
   )

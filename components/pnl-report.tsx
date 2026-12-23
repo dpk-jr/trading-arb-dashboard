@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useMemo, useRef, useState } from "react"
 import { cn } from "@/lib/utils"
+import { BREAKPOINTS, useMediaQuery } from "@/lib/use-media-query"
 import {
   axis,
   bars,
@@ -18,11 +19,20 @@ import type { DashboardPayload, PnlPoint, VenueId } from "@/lib/types"
 import { VENUE_META } from "@/lib/venues"
 import { useLocale, usePrivacy } from "./providers"
 
-const VIEW_W = 1040
-const VIEW_H = 290
-const PAD = { l: 64, r: 18, t: 18, b: 28 }
-const PLOT: [number, number, number, number] = [PAD.l, PAD.t, VIEW_W - PAD.r, VIEW_H - PAD.b]
-const PLOT_W = PLOT[2] - PLOT[0]
+const DESKTOP_GEOM = {
+  viewW: 1040,
+  viewH: 290,
+  pad: { l: 64, r: 18, t: 18, b: 28 },
+  xaMin: 92,
+} as const
+
+const MOBILE_GEOM = {
+  viewW: 360,
+  viewH: 210,
+  pad: { l: 42, r: 10, t: 14, b: 24 },
+  xaMin: 68,
+} as const
+
 const SVG_NS = "http://www.w3.org/2000/svg"
 
 type Timeframe = "24H" | "7D" | "30D" | "90D"
@@ -90,6 +100,17 @@ export function PnlReport({
 }) {
   const { locale, t } = useLocale()
   const { hideEquity } = usePrivacy()
+  const isDesktopChart = useMediaQuery(BREAKPOINTS.md, true)
+  const geom = isDesktopChart ? DESKTOP_GEOM : MOBILE_GEOM
+  const viewW = geom.viewW
+  const viewH = geom.viewH
+  const xaMin = geom.xaMin
+  const plot0 = geom.pad.l
+  const plot1 = geom.pad.t
+  const plot2 = geom.viewW - geom.pad.r
+  const plot3 = geom.viewH - geom.pad.b
+  const plotW = plot2 - plot0
+
   const [timeframe, setTimeframe] = useState<Timeframe>("30D")
   const [metric, setMetric] = useState<MetricMode>("periodPnl")
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
@@ -120,10 +141,10 @@ export function PnlReport({
   const zeroPct = useMemo(() => {
     if (values.length === 0 || metric === "equity") return 100
     const dom = domain(values, { zero: true, count: 5, pad: 0.08 })
-    const s = scale(dom, [PLOT[3], PLOT[1]])
-    const y0 = Math.min(Math.max(s(0), PLOT[1]), PLOT[3])
-    return ((y0 - PLOT[1]) / (PLOT[3] - PLOT[1])) * 100
-  }, [values, metric])
+    const s = scale(dom, [plot3, plot1])
+    const y0 = Math.min(Math.max(s(0), plot1), plot3)
+    return ((y0 - plot1) / (plot3 - plot1)) * 100
+  }, [values, metric, plot1, plot3])
 
   const { peakPnl, maxDrawdown, winRate } = useMemo(() => {
     if (points.length === 0) return { peakPnl: 0, maxDrawdown: 0, winRate: 0 }
@@ -242,8 +263,8 @@ export function PnlReport({
   const xOfIndex = (idx: number, pts: PnlPoint[], sx: ChartScale, mode: MetricMode) => {
     if (mode === "dailyPnl") {
       const n = Math.max(pts.length, 1)
-      const step = PLOT_W / n
-      return PLOT[0] + step * (idx + 0.5)
+      const step = plotW / n
+      return plot0 + step * (idx + 0.5)
     }
     return sx(pts[idx]?.timestamp ?? 0)
   }
@@ -263,14 +284,20 @@ export function PnlReport({
       return
     }
 
-    const initX = scale([0, 1], [PLOT[0], PLOT[2]])
-    const initY = scale([0, 100], [PLOT[3], PLOT[1]])
+    yg.replaceChildren()
+    xg.replaceChildren()
+    barsGroupRef.current?.replaceChildren()
+    barElsRef.current = []
+
+    const plotTuple: [number, number, number, number] = [plot0, plot1, plot2, plot3]
+    const initX = scale([0, 1], [plot0, plot2])
+    const initY = scale([0, 100], [plot3, plot1])
 
     const ya = axis(yg, {
       scale: initY,
       orient: "left",
       count: 5,
-      grid: PLOT_W,
+      grid: plotW,
       format: (v) => fmtAxisUsd(v, liveRef.current.hideEquity && liveRef.current.metric === "equity"),
       duration: 0,
     })
@@ -280,7 +307,7 @@ export function PnlReport({
       orient: "bottom",
       time: true,
       utc: true,
-      min: 92,
+      min: xaMin,
       duration: 0,
     })
 
@@ -294,7 +321,7 @@ export function PnlReport({
 
     const ch = crosshair(svg, {
       count: () => liveRef.current.points.length,
-      plot: PLOT,
+      plot: plotTuple,
       guide: guideEl,
       dots: [dotEl],
       tip: tipEl,
@@ -302,8 +329,10 @@ export function PnlReport({
         const cur = ctrlRef.current
         const st = liveRef.current
         if (!cur || i < 0 || i >= st.points.length) return null
+        const step = plotW / Math.max(st.points.length, 1)
+        const px = st.metric === "dailyPnl" ? plot0 + step * (i + 0.5) : cur.x(st.points[i]?.timestamp ?? 0)
         return {
-          x: xOfIndex(i, st.points, cur.x, st.metric),
+          x: px,
           ys: [cur.y(st.values[i] ?? 0)],
         }
       },
@@ -384,7 +413,7 @@ export function PnlReport({
       if (!cur || pts.length === 0) return null
       const r = svg.getBoundingClientRect()
       if (r.width <= 0) return null
-      let sx = ((clientX - r.left) / r.width) * VIEW_W
+      let sx = ((clientX - r.left) / r.width) * viewW
       const ctm = svg.getScreenCTM?.()
       if (ctm && svg.createSVGPoint) {
         try {
@@ -394,7 +423,7 @@ export function PnlReport({
           sx = pt.matrixTransform(ctm.inverse()).x
         } catch {}
       }
-      if (sx < PLOT[0] - 8 || sx > PLOT[2] + 8) return null
+      if (sx < plot0 - 8 || sx > plot2 + 8) return null
       let best = 0
       let bestDist = Infinity
       for (let i = 0; i < pts.length; i++) {
@@ -460,7 +489,8 @@ export function PnlReport({
       main.destroy()
       ctrlRef.current = null
     }
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewW, viewH, plot0, plot1, plot2, plot3, plotW, xaMin])
 
   useLayoutEffect(() => {
     const cur = ctrlRef.current
@@ -489,7 +519,7 @@ export function PnlReport({
 
     const t0 = points[0].timestamp
     const t1 = points[count - 1].timestamp
-    const modeKey = `${selectedVenue}|${timeframe}|${metric}`
+    const modeKey = `${selectedVenue}|${timeframe}|${metric}|${viewW}`
     const modeChanged = cur.lastKey !== modeKey
 
     const vMin = Math.min(...values)
@@ -499,11 +529,11 @@ export function PnlReport({
       return
     }
 
-    const duration = modeChanged ? 420 : 0
+    const duration = modeChanged && cur.lastKey !== "" ? 420 : 0
     const spanT = t1 - t0
     const nextX = scale(
       spanT > 0 ? [t0, t1] : [t0 - 3_600_000, t0 + 3_600_000],
-      [PLOT[0], PLOT[2]]
+      [plot0, plot2]
     )
 
     const nextDom = domain(values, {
@@ -513,7 +543,7 @@ export function PnlReport({
       keep: metric === "equity" ? 0.25 : 0.35,
       pad: 0.08,
     })
-    const nextY = scale(nextDom, [PLOT[3], PLOT[1]])
+    const nextY = scale(nextDom, [plot3, plot1])
 
     cur.x = nextX
     cur.y = nextY
@@ -524,8 +554,8 @@ export function PnlReport({
     cur.xa.update(nextX, { duration })
 
     if (metric !== "equity" && gradRef.current) {
-      const y0 = Math.min(Math.max(nextY(0), PLOT[1]), PLOT[3])
-      const pct = ((y0 - PLOT[1]) / (PLOT[3] - PLOT[1])) * 100
+      const y0 = Math.min(Math.max(nextY(0), plot1), plot3)
+      const pct = ((y0 - plot1) / (plot3 - plot1)) * 100
       const stops = gradRef.current.querySelectorAll("stop")
       if (stops.length >= 5) {
         stops[1].setAttribute("offset", `${Math.max(0, pct - 1)}%`)
@@ -551,11 +581,11 @@ export function PnlReport({
         extra?.remove()
       }
 
-      const slotW = PLOT_W / count
+      const slotW = plotW / count
       const barW = Math.min(18, Math.max(3, slotW * 0.62))
       const items = values.map((val, idx) => {
         const el = barElsRef.current[idx]
-        const cx = PLOT[0] + slotW * (idx + 0.5)
+        const cx = plot0 + slotW * (idx + 0.5)
         el.setAttribute("fill", val >= 0 ? "var(--as-green)" : "var(--as-red)")
         el.setAttribute("fill-opacity", "0.9")
         return {
@@ -583,7 +613,7 @@ export function PnlReport({
     }
 
     cur.ch.refresh()
-  }, [points, values, metric, timeframe, selectedVenue, hideEquity, locale, t])
+  }, [points, values, metric, timeframe, selectedVenue, hideEquity, locale, t, viewW, plot0, plot1, plot2, plot3, plotW])
 
   // Subtle bar dimming while hovering in Daily PnL bar mode
   useLayoutEffect(() => {
@@ -605,15 +635,15 @@ export function PnlReport({
     const span = t1 - t0 || 1
     const calcX = (idx: number) =>
       metric === "dailyPnl"
-        ? PLOT[0] + (PLOT_W / n) * (idx + 0.5)
-        : PLOT[0] + ((points[idx].timestamp - t0) / span) * PLOT_W
+        ? plot0 + (plotW / n) * (idx + 0.5)
+        : plot0 + ((points[idx].timestamp - t0) / span) * plotW
     const xA = calcX(activeRange.lo)
     const xB = calcX(activeRange.hi)
     return {
       x: Math.min(xA, xB),
       width: Math.max(2, Math.abs(xB - xA)),
     }
-  }, [activeRange, points, metric])
+  }, [activeRange, points, metric, plot0, plotW])
 
   return (
     <section
@@ -636,11 +666,11 @@ export function PnlReport({
             </span>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex w-full shrink-0 flex-wrap items-center gap-2 lg:w-auto">
             <div
               role="group"
               aria-label="Chart metric"
-              className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-9"
+              className="inline-grid h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:grid max-md:h-9 max-md:w-full max-md:grid-cols-4 md:inline-flex"
             >
               {(
                 [
@@ -655,7 +685,7 @@ export function PnlReport({
                   type="button"
                   onClick={() => setMetric(id)}
                   className={cn(
-                    "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
+                    "cursor-pointer truncate rounded-md px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap transition-colors max-md:px-1",
                     metric === id ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
                   )}
                 >
@@ -667,7 +697,7 @@ export function PnlReport({
             <div
               role="group"
               aria-label="Timeframe"
-              className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-9"
+              className="inline-grid h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:grid max-md:h-9 max-md:w-full max-md:grid-cols-4 md:inline-flex"
             >
               {timeframes.map((tf) => (
                 <button
@@ -675,7 +705,7 @@ export function PnlReport({
                   type="button"
                   onClick={() => setTimeframe(tf)}
                   className={cn(
-                    "as-mono cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
+                    "as-mono cursor-pointer rounded-md px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap transition-colors max-md:px-1",
                     timeframe === tf
                       ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
                       : "text-(--as-muted) hover:text-(--as-ink)"
@@ -688,7 +718,7 @@ export function PnlReport({
           </div>
         </div>
 
-        <div className="flex h-8 flex-nowrap items-baseline gap-3 overflow-hidden">
+        <div className="flex h-8 flex-nowrap items-baseline justify-between gap-3 overflow-hidden md:justify-start">
           <span
             className={cn(
               "as-mono shrink-0 text-2xl leading-8 font-semibold tracking-tight whitespace-nowrap",
@@ -717,7 +747,7 @@ export function PnlReport({
           )}
 
           {points.length > 0 && (
-            <div className="flex min-w-0 items-center gap-3 overflow-hidden text-xs whitespace-nowrap text-(--as-subtle) max-sm:hidden">
+            <div className="flex min-w-0 items-center gap-3 overflow-hidden text-xs whitespace-nowrap text-(--as-subtle) max-md:hidden">
               <span className="shrink-0">
                 {t.statPeak}{" "}
                 <strong className="as-mono font-medium text-(--as-ink)">
@@ -739,84 +769,102 @@ export function PnlReport({
         </div>
       </div>
 
-      {/* Motion-orchestrated interactive SVG chart */}
-      <div className="max-md:-mx-4 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:px-4 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
-        <div className="cm-chart relative w-full max-md:min-w-[640px]">
-          <svg
-            ref={svgRef}
-            viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-            role="img"
-            aria-label={`${t.chartTitle} (${timeframe})`}
-            className="cm-svg aspect-[1040/290] w-full cursor-crosshair focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--as-accent-fg)"
-          >
-            <defs>
-              <clipPath id="as-pnl-plot-clip">
-                <rect x={PLOT[0]} y={PLOT[1] - 8} width={PLOT_W + 6} height={PLOT[3] - PLOT[1] + 16} />
-              </clipPath>
-              <linearGradient
-                ref={gradRef}
-                id="as-pnl-area-grad"
-                gradientUnits="userSpaceOnUse"
-                x1="0"
-                y1={PLOT[1]}
-                x2="0"
-                y2={PLOT[3]}
-              >
-                {metric === "equity" ? (
-                  <>
-                    <stop offset="0%" stopColor="var(--as-accent-fg)" stopOpacity="0.18" />
-                    <stop offset="100%" stopColor="var(--as-accent-fg)" stopOpacity="0.01" />
-                  </>
-                ) : (
-                  <>
-                    <stop offset="0%" stopColor="var(--as-green)" stopOpacity="0.22" />
-                    <stop offset={`${Math.max(0, zeroPct - 1)}%`} stopColor="var(--as-green)" stopOpacity="0.03" />
-                    <stop offset={`${zeroPct}%`} stopColor="var(--as-green)" stopOpacity="0" />
-                    <stop offset={`${Math.min(100, zeroPct + 1)}%`} stopColor="var(--as-red)" stopOpacity="0.03" />
-                    <stop offset="100%" stopColor="var(--as-red)" stopOpacity="0.18" />
-                  </>
-                )}
-              </linearGradient>
-            </defs>
-
-            <g ref={yAxisRef} className="cm-axis" transform={`translate(${PLOT[0]}, 0)`} />
-            <g ref={xAxisRef} className="cm-axis" transform={`translate(0, ${PLOT[3]})`} />
-
-            <g clipPath="url(#as-pnl-plot-clip)">
-              {dragBox && (
-                <rect
-                  x={dragBox.x}
-                  y={PLOT[1]}
-                  width={dragBox.width}
-                  height={PLOT[3] - PLOT[1]}
-                  className="cm-range"
-                />
-              )}
-
-              <g ref={barsGroupRef} />
-              <path ref={areaRef} className="cm-area" />
-              <path ref={lineRef} className="cm-line" style={{ stroke: strokeToken }} />
-              <circle ref={endDotRef} className="cm-end-dot" r={3.5} style={{ fill: strokeToken }} />
-
-              <line ref={guideRef} className="cm-guide" y1={PLOT[1]} y2={PLOT[3]} />
-              <circle
-                ref={dotRef}
-                className="cm-dot"
-                r={4.5}
-                style={{ opacity: 0, fill: strokeToken }}
-              />
-            </g>
-          </svg>
-
-          {points.length === 0 && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-(--as-subtle)">
-              {t.emptyTitle}
-            </div>
+      {/* Motion-orchestrated interactive SVG chart — fits 100% cleanly on both mobile & desktop */}
+      <div className="cm-chart relative w-full">
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${viewW} ${viewH}`}
+          role="img"
+          aria-label={`${t.chartTitle} (${timeframe})`}
+          className={cn(
+            "cm-svg w-full cursor-crosshair focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--as-accent-fg)",
+            isDesktopChart ? "aspect-[1040/290]" : "aspect-[360/210]"
           )}
+        >
+          <defs>
+            <clipPath id="as-pnl-plot-clip">
+              <rect x={plot0} y={plot1 - 8} width={plotW + 6} height={plot3 - plot1 + 16} />
+            </clipPath>
+            <linearGradient
+              ref={gradRef}
+              id="as-pnl-area-grad"
+              gradientUnits="userSpaceOnUse"
+              x1="0"
+              y1={plot1}
+              x2="0"
+              y2={plot3}
+            >
+              {metric === "equity" ? (
+                <>
+                  <stop offset="0%" stopColor="var(--as-accent-fg)" stopOpacity="0.18" />
+                  <stop offset="100%" stopColor="var(--as-accent-fg)" stopOpacity="0.01" />
+                </>
+              ) : (
+                <>
+                  <stop offset="0%" stopColor="var(--as-green)" stopOpacity="0.22" />
+                  <stop offset={`${Math.max(0, zeroPct - 1)}%`} stopColor="var(--as-green)" stopOpacity="0.03" />
+                  <stop offset={`${zeroPct}%`} stopColor="var(--as-green)" stopOpacity="0" />
+                  <stop offset={`${Math.min(100, zeroPct + 1)}%`} stopColor="var(--as-red)" stopOpacity="0.03" />
+                  <stop offset="100%" stopColor="var(--as-red)" stopOpacity="0.18" />
+                </>
+              )}
+            </linearGradient>
+          </defs>
 
-          <div ref={tipRef} className="cm-tip" />
-        </div>
+          <g ref={yAxisRef} className="cm-axis" transform={`translate(${plot0}, 0)`} />
+          <g ref={xAxisRef} className="cm-axis" transform={`translate(0, ${plot3})`} />
+
+          <g clipPath="url(#as-pnl-plot-clip)">
+            {dragBox && (
+              <rect
+                x={dragBox.x}
+                y={plot1}
+                width={dragBox.width}
+                height={plot3 - plot1}
+                className="cm-range"
+              />
+            )}
+
+            <g ref={barsGroupRef} />
+            <path ref={areaRef} className="cm-area" />
+            <path ref={lineRef} className="cm-line" style={{ stroke: strokeToken }} />
+            <circle ref={endDotRef} className="cm-end-dot" r={isDesktopChart ? 3.5 : 3} style={{ fill: strokeToken }} />
+
+            <line ref={guideRef} className="cm-guide" y1={plot1} y2={plot3} />
+            <circle
+              ref={dotRef}
+              className="cm-dot"
+              r={isDesktopChart ? 4.5 : 4}
+              style={{ opacity: 0, fill: strokeToken }}
+            />
+          </g>
+        </svg>
+
+        {points.length === 0 && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-(--as-subtle)">
+            {t.emptyTitle}
+          </div>
+        )}
+
+        <div ref={tipRef} className="cm-tip" />
       </div>
+
+      {points.length > 0 && (
+        <div className="grid grid-cols-3 divide-x divide-(--as-line) rounded-lg bg-(--as-sunken) py-2 text-center text-[11px] md:hidden">
+          <div className="flex flex-col gap-0.5 px-2">
+            <span className="text-(--as-subtle)">{t.statPeak}</span>
+            <strong className="as-mono font-medium text-(--as-ink)">{fmtCurrency(peakPnl, true, false)}</strong>
+          </div>
+          <div className="flex flex-col gap-0.5 px-2">
+            <span className="text-(--as-subtle)">{t.statMaxDd}</span>
+            <strong className="as-mono font-medium text-(--as-red)">{fmtCurrency(maxDrawdown, true, false)}</strong>
+          </div>
+          <div className="flex flex-col gap-0.5 px-2">
+            <span className="text-(--as-subtle)">{t.statWinRate}</span>
+            <strong className="as-mono font-medium text-(--as-ink)">{winRate.toFixed(0)}%</strong>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

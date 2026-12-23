@@ -161,15 +161,216 @@ export function DeskMonitor({
       aria-labelledby="as-desk-monitor"
       className="flex flex-1 flex-col gap-5 bg-(--as-bg) px-6 py-6 max-md:px-4"
     >
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex min-w-0 flex-wrap items-center gap-4">
-          <h2 id="as-desk-monitor" className="text-base leading-6 font-medium text-(--as-ink)">
-            {t.monitorTitle}
-          </h2>
+      <div className="flex flex-wrap items-center justify-between gap-3 md:gap-4">
+        <div className="flex w-full min-w-0 flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:items-center md:gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="as-desk-monitor" className="text-base leading-6 font-medium text-(--as-ink)">
+              {t.monitorTitle}
+            </h2>
+            <div className="flex items-center gap-1.5 md:hidden">
+              <button
+                type="button"
+                aria-label={sortDir === "desc" ? "Sort high to low" : "Sort low to high"}
+                onClick={() => setSortDir((d) => (d === "desc" ? "asc" : "desc"))}
+                className={cn(controlClass, "size-9 justify-center px-0")}
+              >
+                {sortDir === "desc" ? (
+                  <ArrowDown className="size-4" strokeWidth={1.5} />
+                ) : (
+                  <ArrowUp className="size-4" strokeWidth={1.5} />
+                )}
+              </button>
+              <BottomSheet
+                title={t.filtersBtn}
+                open={sheetOpen}
+                onOpenChange={setSheetOpen}
+                trigger={
+                  <button type="button" className={cn(controlClass, "h-9 px-3")}>
+                    <ListFilter aria-hidden className="size-4 shrink-0" strokeWidth={1.5} />
+                    <span>{t.filtersBtn}</span>
+                    {activeCount > 0 && <span className="as-mono text-xs text-(--as-accent-fg)">{activeCount}</span>}
+                  </button>
+                }
+                footer={
+                  <>
+                    <button
+                      type="button"
+                      disabled={!filtered}
+                      onClick={resetAll}
+                      className={cn(controlClass, "flex-1 justify-center disabled:opacity-50")}
+                    >
+                      {t.clearAll}
+                    </button>
+                    <SheetClose className="flex h-10 flex-1 cursor-pointer items-center justify-center rounded-lg bg-(--as-primary-bg) text-sm font-medium text-(--as-primary-fg)">
+                      {t.showCount(currentRowCount)}
+                    </SheetClose>
+                  </>
+                }
+              >
+                <div className="flex flex-col gap-5 px-2 py-2">
+                  <div className="flex flex-col gap-2">
+                    <p className="text-xs font-normal text-(--as-subtle)">{t.filterVenue}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {venues.map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => onSelectVenue(v.id)}
+                          className={cn(
+                            controlClass,
+                            "h-10 px-3",
+                            selectedVenue === v.id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                          )}
+                        >
+                          {v.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {activeTab === "trades" && (
+                    <>
+                      <div className="flex flex-col gap-2">
+                        <p className="text-xs font-normal text-(--as-subtle)">{t.filterWindow}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {([7, 30, 90] as const).map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => {
+                                setTradeWindow(d)
+                                setTradeLimit(50)
+                              }}
+                              className={cn(
+                                controlClass,
+                                "h-10 px-3",
+                                tradeWindow === d && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                              )}
+                            >
+                              {d}D
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <p className="text-xs font-normal text-(--as-subtle)">{t.filterRole}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {(
+                            [
+                              ["all", t.filterAll],
+                              ["MAKER", t.roleMaker],
+                              ["TAKER", t.roleTaker],
+                            ] as const
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => {
+                                setRoleFilter(id)
+                                setTradeLimit(50)
+                              }}
+                              className={cn(
+                                controlClass,
+                                "h-10 px-3",
+                                roleFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                              )}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  {activeTab === "arbitrage" ? (
+                    <>
+                      <div className="flex flex-col gap-2">
+                        <p className="text-xs font-normal text-(--as-subtle)">{t.filterSignal}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {(
+                            [
+                              ["all", t.filterAll],
+                              ["ACTIONABLE", t.actionable],
+                              ["WATCH", t.watch],
+                            ] as const
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => setSignalFilter(id)}
+                              className={cn(
+                                controlClass,
+                                "h-10 px-3",
+                                signalFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                              )}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <p className="text-xs font-normal text-(--as-subtle)">{t.feeModeLabel}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {(
+                            [
+                              ["MAKER", t.roleMaker],
+                              ["TAKER", t.roleTaker],
+                            ] as const
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => setArbFeeMode(id)}
+                              className={cn(
+                                controlClass,
+                                "h-10 px-3",
+                                arbFeeMode === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                              )}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    activeTab !== "accounts" && (
+                      <div className="flex flex-col gap-2">
+                        <p className="text-xs font-normal text-(--as-subtle)">{t.filterSide}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {(
+                            [
+                              ["all", t.filterAll],
+                              ["LONG", t.long],
+                              ["SHORT", t.short],
+                            ] as const
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => setSideFilter(id)}
+                              className={cn(
+                                controlClass,
+                                "h-10 px-3",
+                                sideFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                              )}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  )}
+                </div>
+              </BottomSheet>
+            </div>
+          </div>
+
           <div
             role="tablist"
             aria-label={t.monitorTitle}
-            className="flex flex-wrap items-center gap-1 rounded-lg bg-(--as-sunken) p-1 shadow-(--as-shadow-control)"
+            className="flex flex-wrap items-center gap-1 rounded-lg bg-(--as-sunken) p-1 shadow-(--as-shadow-control) max-md:grid max-md:w-full max-md:grid-cols-2"
           >
             {tabs.map((tab) => {
               const active = activeTab === tab.id
@@ -181,203 +382,17 @@ export function DeskMonitor({
                   aria-selected={active}
                   onClick={() => onTabChange(tab.id)}
                   className={cn(
-                    "inline-flex h-7 cursor-pointer items-center gap-2 rounded-md px-2.5 text-xs font-medium transition-colors",
+                    "inline-flex h-7 cursor-pointer items-center gap-2 rounded-md px-2.5 text-xs font-medium transition-colors max-md:h-8 max-md:justify-between",
                     active ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
                   )}
                 >
-                  <span>{tab.label}</span>
-                  <span className="as-mono text-xs text-(--as-subtle)">{tab.count}</span>
+                  <span className="truncate">{tab.label}</span>
+                  <span className="as-mono shrink-0 text-xs text-(--as-subtle)">{tab.count}</span>
                 </button>
               )
             })}
           </div>
         </div>
-
-        {/* Mobile Filter Sheet */}
-        <BottomSheet
-          title={t.filtersBtn}
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
-          trigger={
-            <button type="button" className={cn(controlClass, "md:hidden")}>
-              <ListFilter aria-hidden className="size-4 shrink-0" strokeWidth={1.5} />
-              <span>{t.filtersBtn}</span>
-              {activeCount > 0 && <span className="as-mono text-xs text-(--as-accent-fg)">{activeCount}</span>}
-            </button>
-          }
-          footer={
-            <>
-              <button
-                type="button"
-                disabled={!filtered}
-                onClick={resetAll}
-                className={cn(controlClass, "flex-1 justify-center disabled:opacity-50")}
-              >
-                {t.clearAll}
-              </button>
-              <SheetClose className="flex h-10 flex-1 cursor-pointer items-center justify-center rounded-lg bg-(--as-primary-bg) text-sm font-medium text-(--as-primary-fg)">
-                {t.showCount(currentRowCount)}
-              </SheetClose>
-            </>
-          }
-        >
-          <div className="flex flex-col gap-5 px-2 py-2">
-            <div className="flex flex-col gap-2">
-              <p className="text-xs font-normal text-(--as-subtle)">{t.filterVenue}</p>
-              <div className="flex flex-wrap gap-2">
-                {venues.map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => onSelectVenue(v.id)}
-                    className={cn(
-                      controlClass,
-                      "h-10 px-3",
-                      selectedVenue === v.id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
-                    )}
-                  >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            {activeTab === "trades" && (
-              <>
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-normal text-(--as-subtle)">{t.filterWindow}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {([7, 30, 90] as const).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => {
-                          setTradeWindow(d)
-                          setTradeLimit(50)
-                        }}
-                        className={cn(
-                          controlClass,
-                          "h-10 px-3",
-                          tradeWindow === d && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
-                        )}
-                      >
-                        {d}D
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-normal text-(--as-subtle)">{t.filterRole}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        ["all", t.filterAll],
-                        ["MAKER", t.roleMaker],
-                        ["TAKER", t.roleTaker],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => {
-                          setRoleFilter(id)
-                          setTradeLimit(50)
-                        }}
-                        className={cn(
-                          controlClass,
-                          "h-10 px-3",
-                          roleFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
-                        )}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
-            {activeTab === "arbitrage" ? (
-              <>
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-normal text-(--as-subtle)">{t.filterSignal}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        ["all", t.filterAll],
-                        ["ACTIONABLE", t.actionable],
-                        ["WATCH", t.watch],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setSignalFilter(id)}
-                        className={cn(
-                          controlClass,
-                          "h-10 px-3",
-                          signalFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
-                        )}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-normal text-(--as-subtle)">{t.feeModeLabel}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        ["MAKER", t.roleMaker],
-                        ["TAKER", t.roleTaker],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setArbFeeMode(id)}
-                        className={cn(
-                          controlClass,
-                          "h-10 px-3",
-                          arbFeeMode === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
-                        )}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            ) : (
-              activeTab !== "accounts" && (
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-normal text-(--as-subtle)">{t.filterSide}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {(
-                      [
-                        ["all", t.filterAll],
-                        ["LONG", t.long],
-                        ["SHORT", t.short],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setSideFilter(id)}
-                        className={cn(
-                          controlClass,
-                          "h-10 px-3",
-                          sideFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
-                        )}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )
-            )}
-          </div>
-        </BottomSheet>
 
         {/* Desktop Filter Controls */}
         <div className="flex flex-wrap items-center gap-2 max-md:hidden">

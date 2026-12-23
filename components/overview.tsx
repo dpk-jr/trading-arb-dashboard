@@ -131,21 +131,15 @@ export function Overview({
         </p>
       </div>
 
-      {/* Unslop Stat Cards: numbers, label, and reference change only — pure flat white/graphite */}
-      <div
-        className={cn(
-          "grid grid-cols-2 gap-4 xl:grid-cols-4",
-          "max-md:-mx-4 max-md:flex max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:px-4 max-md:py-1",
-          "max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
-        )}
-      >
+      {/* Unslop Stat Cards: symmetrical 2x2 grid on mobile, 2 cols tablet, 4 cols desktop */}
+      <div className="grid grid-cols-2 gap-4 max-md:gap-2.5 xl:grid-cols-4">
         {cards.map((card) => (
           <article
             key={card.id}
-            className="flex min-w-0 flex-col justify-between gap-4 rounded-xl bg-(--as-surface) p-5 shadow-(--as-shadow-card) max-md:w-[min(80%,280px)] max-md:shrink-0 max-md:snap-start"
+            className="flex min-w-0 flex-col justify-between gap-4 rounded-xl bg-(--as-surface) p-5 shadow-(--as-shadow-card) max-md:gap-3 max-md:p-3.5"
           >
             <div className="flex items-center justify-between gap-2">
-              <h2 className="truncate text-sm leading-5 font-normal text-(--as-muted)">
+              <h2 className="truncate text-sm leading-5 font-normal text-(--as-muted) max-md:text-xs">
                 {card.title}
               </h2>
               <DropdownMenu>
@@ -193,10 +187,10 @@ export function Overview({
               </DropdownMenu>
             </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2 max-md:gap-1.5">
               <p
                 className={cn(
-                  "as-geist tabular truncate text-[28px] leading-none font-medium tracking-[-0.02em]",
+                  "as-geist tabular truncate text-[28px] leading-none font-medium tracking-[-0.02em] max-md:text-xl",
                   card.id === "pnl" && !hideEquity
                     ? netPnl >= 0
                       ? "text-(--as-green)"
@@ -206,7 +200,7 @@ export function Overview({
               >
                 {card.value}
               </p>
-              <p className="flex items-center gap-1.5 truncate text-xs leading-4">
+              <p className="flex items-center gap-1.5 truncate text-xs leading-4 max-md:text-[11px]">
                 <span
                   className={cn(
                     "tabular font-medium",
