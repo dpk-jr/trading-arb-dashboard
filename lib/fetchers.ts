@@ -1100,6 +1100,31 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
         openOrdersCount: 0,
         color: cfg.color,
       })
+
+      const dMap = perAccountDailyMaps.at(-1)
+      if (dMap && dMap.size > 0) {
+        const latestDaily = Array.from(dMap.values()).sort((x, y) => x.ts - y.ts).at(-1)
+        if (latestDaily) {
+          const pnlOff = realized - latestDaily.pnl
+          const eqOff = eq - latestDaily.equity
+          for (const v of dMap.values()) {
+            v.pnl += pnlOff
+            v.equity = Math.max(0, v.equity + eqOff)
+          }
+        }
+      }
+      const hMap = perAccountHourlyMaps.at(-1)
+      if (hMap && hMap.size > 0) {
+        const latestHourly = Array.from(hMap.values()).sort((x, y) => x.ts - y.ts).at(-1)
+        if (latestHourly) {
+          const pnlOff = realized - latestHourly.pnl
+          const eqOff = eq - latestHourly.equity
+          for (const v of hMap.values()) {
+            v.pnl += pnlOff
+            v.equity = Math.max(0, v.equity + eqOff)
+          }
+        }
+      }
     } else {
       errors.push(`${cfg.shortAddress}: ${accRes.reason?.message ?? "error"}`)
     }
@@ -1291,17 +1316,36 @@ function mergePnlTimeline(
   })
 }
 
-function alignSeriesTail(pts: PnlPoint[], liveEquity: number, liveNetPnl: number): PnlPoint[] {
+function alignSeriesTail(
+  pts: PnlPoint[],
+  liveEquity: number,
+  liveNetPnl: number,
+  baseRealizedPnl = liveNetPnl,
+  baseEquity = liveEquity
+): PnlPoint[] {
   if (pts.length === 0) return pts
-  const last = pts[pts.length - 1]
-  const eqShift = liveEquity - last.equity
-  const pnlShift = liveNetPnl - last.pnl
+  const lastIdx = pts.length - 1
+  const last = pts[lastIdx]
+  const histPnlOffset = baseRealizedPnl - last.pnl
+  const histEqOffset = baseEquity - last.equity
+
   return pts.map((p, idx) => {
-    const nextPnl = p.pnl + pnlShift
-    const nextPrev = p.prevPnl + pnlShift
-    const nextEq = Math.max(0, p.equity + eqShift)
-    const nextDaily = idx === pts.length - 1 && idx > 0 ? nextPnl - (pts[idx - 1].pnl + pnlShift) : p.dailyPnl
-    return { ...p, equity: nextEq, pnl: nextPnl, prevPnl: nextPrev, dailyPnl: nextDaily }
+    if (idx < lastIdx) {
+      return {
+        ...p,
+        equity: Math.max(0, p.equity + histEqOffset),
+        pnl: p.pnl + histPnlOffset,
+        prevPnl: p.prevPnl + histPnlOffset,
+      }
+    }
+    const prevPnl = lastIdx > 0 ? pts[lastIdx - 1].pnl + histPnlOffset : liveNetPnl
+    return {
+      ...p,
+      equity: Math.max(0, liveEquity),
+      pnl: liveNetPnl,
+      prevPnl: p.prevPnl + histPnlOffset,
+      dailyPnl: liveNetPnl - prevPnl,
+    }
   })
 }
 
@@ -1326,6 +1370,7 @@ let lastFullHistoryAt = 0
 const HISTORY_CACHE_TTL_MS = 60_000
 let inflightFull: Promise<DashboardPayload> | null = null
 let inflightFast: Promise<DashboardPayload> | null = null
+const settledTailAnchor = new Map<string, { pnl: number; eq: number }>()
 
 /* ------------------------------------------------------------------ Main Aggregator */
 
@@ -1420,43 +1465,65 @@ async function buildDashboardPayloadInner(useFast: boolean): Promise<DashboardPa
     ...arcusRes.perAccountHourlyMaps,
   ]
 
+  const getSettledAnchor = (key: string, liveRealized: number, liveEqNoUpnl: number) => {
+    if (!useFast || !settledTailAnchor.has(key)) {
+      settledTailAnchor.set(key, { pnl: liveRealized, eq: liveEqNoUpnl })
+    }
+    return settledTailAnchor.get(key)!
+  }
+
   const buildSeriesSet = (
+    key: string,
     dMaps: typeof dailyMaps,
     hMaps: typeof hourlyMaps,
     eq: number,
-    pnl: number
-  ) => ({
-    "24H": alignSeriesTail(mergePnlTimeline(hMaps, 24, true, eq, pnl), eq, pnl),
-    "7D": alignSeriesTail(mergePnlTimeline(hMaps, 168, true, eq, pnl), eq, pnl),
-    "30D": alignSeriesTail(mergePnlTimeline(dMaps, 30, false, eq, pnl), eq, pnl),
-    "90D": alignSeriesTail(mergePnlTimeline(dMaps, 90, false, eq, pnl), eq, pnl),
-  })
+    pnl: number,
+    realizedPnl: number,
+    uPnl: number
+  ) => {
+    const anchor = getSettledAnchor(key, realizedPnl, eq - uPnl)
+    return {
+      "24H": alignSeriesTail(mergePnlTimeline(hMaps, 24, true, eq, pnl), eq, pnl, anchor.pnl, anchor.eq),
+      "7D": alignSeriesTail(mergePnlTimeline(hMaps, 168, true, eq, pnl), eq, pnl, anchor.pnl, anchor.eq),
+      "30D": alignSeriesTail(mergePnlTimeline(dMaps, 30, false, eq, pnl), eq, pnl, anchor.pnl, anchor.eq),
+      "90D": alignSeriesTail(mergePnlTimeline(dMaps, 90, false, eq, pnl), eq, pnl, anchor.pnl, anchor.eq),
+    }
+  }
 
-  const pnlSeries = buildSeriesSet(dailyMaps, hourlyMaps, totalEquity, netPnl)
+  const pnlSeries = buildSeriesSet("all", dailyMaps, hourlyMaps, totalEquity, netPnl, totalRealizedPnl, totalUnrealizedPnl)
 
   const venueEq = (v: VenueId) => accounts.filter((a) => a.venue === v).reduce((s, a) => s + a.equity, 0)
-  const venueNetPnl = (v: VenueId) =>
-    accounts.filter((a) => a.venue === v).reduce((s, a) => s + a.realizedPnl, 0) +
-    positions.filter((p) => p.venue === v).reduce((s, p) => s + p.unrealizedPnl, 0)
+  const venueRealized = (v: VenueId) => accounts.filter((a) => a.venue === v).reduce((s, a) => s + a.realizedPnl, 0)
+  const venueUpnl = (v: VenueId) => positions.filter((p) => p.venue === v).reduce((s, p) => s + p.unrealizedPnl, 0)
+  const venueNetPnl = (v: VenueId) => venueRealized(v) + venueUpnl(v)
 
   const venuePnlSeries = {
     "lighter-core": buildSeriesSet(
+      "lighter-core",
       coreRes.perAccountDailyMaps,
       coreRes.perAccountHourlyMaps,
       venueEq("lighter-core"),
-      venueNetPnl("lighter-core")
+      venueNetPnl("lighter-core"),
+      venueRealized("lighter-core"),
+      venueUpnl("lighter-core")
     ),
     "lighter-rh": buildSeriesSet(
+      "lighter-rh",
       rhRes.perAccountDailyMaps,
       rhRes.perAccountHourlyMaps,
       venueEq("lighter-rh"),
-      venueNetPnl("lighter-rh")
+      venueNetPnl("lighter-rh"),
+      venueRealized("lighter-rh"),
+      venueUpnl("lighter-rh")
     ),
     arcus: buildSeriesSet(
+      "arcus",
       arcusRes.perAccountDailyMaps,
       arcusRes.perAccountHourlyMaps,
       venueEq("arcus"),
-      venueNetPnl("arcus")
+      venueNetPnl("arcus"),
+      venueRealized("arcus"),
+      venueUpnl("arcus")
     ),
   }
 

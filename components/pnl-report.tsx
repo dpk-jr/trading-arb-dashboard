@@ -219,6 +219,7 @@ export function PnlReport({
   const guideRef = useRef<SVGLineElement | null>(null)
   const dotRef = useRef<SVGCircleElement | null>(null)
   const tipRef = useRef<HTMLDivElement | null>(null)
+  const gradRef = useRef<SVGLinearGradientElement | null>(null)
 
   const ctrlRef = useRef<{
     x: ChartScale
@@ -493,7 +494,7 @@ export function PnlReport({
       return
     }
 
-    const duration = modeChanged ? 460 : 160
+    const duration = modeChanged ? 420 : 0
     const spanT = t1 - t0
     const nextX = scale(
       spanT > 0 ? [t0, t1] : [t0 - 3_600_000, t0 + 3_600_000],
@@ -504,7 +505,7 @@ export function PnlReport({
       current: modeChanged ? undefined : cur.y.domain,
       zero: metric !== "equity",
       count: 5,
-      keep: metric === "equity" ? 0.35 : 0.55,
+      keep: metric === "equity" ? 0.25 : 0.35,
       pad: 0.08,
     })
     const nextY = scale(nextDom, [PLOT[3], PLOT[1]])
@@ -516,6 +517,17 @@ export function PnlReport({
 
     cur.ya.update(nextY, { duration })
     cur.xa.update(nextX, { duration })
+
+    if (metric !== "equity" && gradRef.current) {
+      const y0 = Math.min(Math.max(nextY(0), PLOT[1]), PLOT[3])
+      const pct = ((y0 - PLOT[1]) / (PLOT[3] - PLOT[1])) * 100
+      const stops = gradRef.current.querySelectorAll("stop")
+      if (stops.length >= 5) {
+        stops[1].setAttribute("offset", `${Math.max(0, pct - 1)}%`)
+        stops[2].setAttribute("offset", `${pct}%`)
+        stops[3].setAttribute("offset", `${Math.min(100, pct + 1)}%`)
+      }
+    }
 
     if (metric === "dailyPnl") {
       if (lineRef.current) lineRef.current.style.opacity = "0"
@@ -601,124 +613,124 @@ export function PnlReport({
   return (
     <section
       aria-labelledby="as-pnl-report"
-      className="flex flex-col gap-5 border-b border-(--as-line) bg-(--as-bg) px-6 py-6 max-md:px-4"
+      className="flex flex-col gap-4 border-b border-(--as-line) bg-(--as-bg) px-6 py-6 max-md:px-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 id="as-pnl-report" className="text-base leading-6 font-medium whitespace-nowrap text-(--as-ink)">
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex h-7 min-w-0 flex-1 flex-nowrap items-center gap-2.5 overflow-hidden">
+            <h2 id="as-pnl-report" className="shrink-0 text-base leading-6 font-medium whitespace-nowrap text-(--as-ink)">
               {t.chartTitle}
             </h2>
             {selectedVenue !== "all" && (
-              <span className="rounded-md bg-(--as-sunken) px-2 py-0.5 text-xs font-medium text-(--as-muted)">
+              <span className="shrink-0 rounded-md bg-(--as-sunken) px-2 py-0.5 text-xs font-medium whitespace-nowrap text-(--as-muted)">
                 {VENUE_META[selectedVenue].label}
               </span>
             )}
-            {activeTimestampLabel && (
-              <span className="as-mono text-xs text-(--as-subtle)">{activeTimestampLabel}</span>
-            )}
+            <span className="as-mono min-w-0 truncate text-xs text-(--as-subtle)">
+              {activeTimestampLabel ?? ""}
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-baseline gap-3">
-            <span
-              className={cn(
-                "as-mono text-2xl leading-8 font-semibold tracking-tight",
-                metric === "equity"
-                  ? "text-(--as-ink)"
-                  : scrubbedValue >= 0
-                    ? "text-(--as-green)"
-                    : "text-(--as-red)"
-              )}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Chart metric"
+              className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-9"
             >
-              {fmtCurrency(scrubbedValue, metric !== "equity", hidePrimary)}
-            </span>
+              {(
+                [
+                  ["periodPnl", t.metricPeriodPnl],
+                  ["pnl", t.metricCumPnl],
+                  ["dailyPnl", t.metricDailyPnl],
+                  ["equity", t.metricEquity],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setMetric(id)}
+                  className={cn(
+                    "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
+                    metric === id ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-            {headlinePct !== null && (
-              <span
-                className={cn(
-                  "as-mono rounded px-1.5 py-0.5 text-xs font-medium",
-                  headlinePct >= 0
-                    ? "bg-(--as-green)/10 text-(--as-green)"
-                    : "bg-(--as-red)/10 text-(--as-red)"
-                )}
-              >
-                {headlinePct >= 0 ? "+" : ""}
-                {headlinePct.toFixed(2)}%
-              </span>
-            )}
-
-            {points.length > 0 && (
-              <div className="flex flex-wrap items-center gap-3 text-xs text-(--as-subtle) max-sm:hidden">
-                <span>
-                  {t.statPeak}{" "}
-                  <strong className="as-mono font-medium text-(--as-ink)">
-                    {fmtCurrency(peakPnl, true, false)}
-                  </strong>
-                </span>
-                <span>
-                  {t.statMaxDd}{" "}
-                  <strong className="as-mono font-medium text-(--as-red)">
-                    {fmtCurrency(maxDrawdown, true, false)}
-                  </strong>
-                </span>
-                <span>
-                  {t.statWinRate}{" "}
-                  <strong className="as-mono font-medium text-(--as-ink)">{winRate.toFixed(0)}%</strong>
-                </span>
-              </div>
-            )}
+            <div
+              role="group"
+              aria-label="Timeframe"
+              className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-9"
+            >
+              {timeframes.map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setTimeframe(tf)}
+                  className={cn(
+                    "as-mono cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
+                    timeframe === tf
+                      ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
+                      : "text-(--as-muted) hover:text-(--as-ink)"
+                  )}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Chart metric"
-            className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-9"
+        <div className="flex h-8 flex-nowrap items-baseline gap-3 overflow-hidden">
+          <span
+            className={cn(
+              "as-mono shrink-0 text-2xl leading-8 font-semibold tracking-tight whitespace-nowrap",
+              metric === "equity"
+                ? "text-(--as-ink)"
+                : scrubbedValue >= 0
+                  ? "text-(--as-green)"
+                  : "text-(--as-red)"
+            )}
           >
-            {(
-              [
-                ["periodPnl", t.metricPeriodPnl],
-                ["pnl", t.metricCumPnl],
-                ["dailyPnl", t.metricDailyPnl],
-                ["equity", t.metricEquity],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setMetric(id)}
-                className={cn(
-                  "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
-                  metric === id ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+            {fmtCurrency(scrubbedValue, metric !== "equity", hidePrimary)}
+          </span>
 
-          <div
-            role="group"
-            aria-label="Timeframe"
-            className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-9"
-          >
-            {timeframes.map((tf) => (
-              <button
-                key={tf}
-                type="button"
-                onClick={() => setTimeframe(tf)}
-                className={cn(
-                  "as-mono cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
-                  timeframe === tf
-                    ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
-                    : "text-(--as-muted) hover:text-(--as-ink)"
-                )}
-              >
-                {tf}
-              </button>
-            ))}
-          </div>
+          {headlinePct !== null && (
+            <span
+              className={cn(
+                "as-mono shrink-0 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap",
+                headlinePct >= 0
+                  ? "bg-(--as-green)/10 text-(--as-green)"
+                  : "bg-(--as-red)/10 text-(--as-red)"
+              )}
+            >
+              {headlinePct >= 0 ? "+" : ""}
+              {headlinePct.toFixed(2)}%
+            </span>
+          )}
+
+          {points.length > 0 && (
+            <div className="flex min-w-0 items-center gap-3 overflow-hidden text-xs whitespace-nowrap text-(--as-subtle) max-sm:hidden">
+              <span className="shrink-0">
+                {t.statPeak}{" "}
+                <strong className="as-mono font-medium text-(--as-ink)">
+                  {fmtCurrency(peakPnl, true, false)}
+                </strong>
+              </span>
+              <span className="shrink-0">
+                {t.statMaxDd}{" "}
+                <strong className="as-mono font-medium text-(--as-red)">
+                  {fmtCurrency(maxDrawdown, true, false)}
+                </strong>
+              </span>
+              <span className="shrink-0">
+                {t.statWinRate}{" "}
+                <strong className="as-mono font-medium text-(--as-ink)">{winRate.toFixed(0)}%</strong>
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -733,7 +745,11 @@ export function PnlReport({
             className="cm-svg aspect-[920/300] w-full max-h-[320px] cursor-crosshair focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--as-accent-fg)"
           >
             <defs>
+              <clipPath id="as-pnl-plot-clip">
+                <rect x={PLOT[0]} y={PLOT[1] - 8} width={PLOT_W + 6} height={PLOT[3] - PLOT[1] + 16} />
+              </clipPath>
               <linearGradient
+                ref={gradRef}
                 id="as-pnl-area-grad"
                 gradientUnits="userSpaceOnUse"
                 x1="0"
@@ -761,28 +777,30 @@ export function PnlReport({
             <g ref={yAxisRef} className="cm-axis" transform={`translate(${PLOT[0]}, 0)`} />
             <g ref={xAxisRef} className="cm-axis" transform={`translate(0, ${PLOT[3]})`} />
 
-            {dragBox && (
-              <rect
-                x={dragBox.x}
-                y={PLOT[1]}
-                width={dragBox.width}
-                height={PLOT[3] - PLOT[1]}
-                className="cm-range"
+            <g clipPath="url(#as-pnl-plot-clip)">
+              {dragBox && (
+                <rect
+                  x={dragBox.x}
+                  y={PLOT[1]}
+                  width={dragBox.width}
+                  height={PLOT[3] - PLOT[1]}
+                  className="cm-range"
+                />
+              )}
+
+              <g ref={barsGroupRef} />
+              <path ref={areaRef} className="cm-area" />
+              <path ref={lineRef} className="cm-line" style={{ stroke: strokeToken }} />
+              <circle ref={endDotRef} className="cm-end-dot" r={3.5} style={{ fill: strokeToken }} />
+
+              <line ref={guideRef} className="cm-guide" y1={PLOT[1]} y2={PLOT[3]} />
+              <circle
+                ref={dotRef}
+                className="cm-dot"
+                r={4.5}
+                style={{ opacity: 0, fill: strokeToken }}
               />
-            )}
-
-            <g ref={barsGroupRef} />
-            <path ref={areaRef} className="cm-area" />
-            <path ref={lineRef} className="cm-line" style={{ stroke: strokeToken }} />
-            <circle ref={endDotRef} className="cm-end-dot" r={3.5} style={{ fill: strokeToken }} />
-
-            <line ref={guideRef} className="cm-guide" y1={PLOT[1]} y2={PLOT[3]} />
-            <circle
-              ref={dotRef}
-              className="cm-dot"
-              r={4.5}
-              style={{ opacity: 0, fill: strokeToken }}
-            />
+            </g>
           </svg>
 
           {points.length === 0 && (
