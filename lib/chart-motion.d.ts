@@ -39,12 +39,17 @@ export interface AxisOptions {
   min?: number
   inset?: number
   utc?: boolean
+  timeZone?: string
+  tzOffsetMin?: number | null
   values?: number[]
   duration?: number
 }
 
 export interface AxisApi {
-  update(nextScale: ChartScale, opts?: { duration?: number }): Animation[]
+  update(
+    nextScale: ChartScale,
+    opts?: { duration?: number; timeZone?: string; tzOffsetMin?: number | null }
+  ): Animation[]
 }
 
 export interface CrosshairOptions {

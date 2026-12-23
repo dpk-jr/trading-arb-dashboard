@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { BREAKPOINTS, useMediaQuery } from "@/lib/use-media-query"
@@ -51,6 +51,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   const mobileOpen = drawerOpen && !isDesktop
 
   const [data, setData] = useState<DashboardPayload>(initialData ?? EMPTY_PAYLOAD)
+  const hasPositionsRef = useRef((initialData?.positions.length ?? 0) > 0)
 
   const [activeNav, setActiveNav] = useState<NavSection>("overview")
   const [activeTab, setActiveTab] = useState<MonitorTab>("positions")
@@ -80,7 +81,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     }
   }, [router])
 
-  // Sequential ultra-resilient live sync (~2.5s between ticks, zero overlap, Vercel & Safari safe)
+  // Adaptive live sync: 2.5s when open positions exist, 12s when flat to save Vercel & API quota
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -96,9 +97,10 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     const scheduleNext = () => {
       clearTimer()
       if (cancelled || document.visibilityState === "hidden") return
+      const delayMs = hasPositionsRef.current ? 2500 : 12000
       timer = setTimeout(() => {
         void runTick(false)
-      }, 2500)
+      }, delayMs)
     }
 
     const runTick = async (forceFull: boolean) => {
@@ -116,6 +118,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
         }
         if (res.ok && !cancelled) {
           const incoming = (await res.json()) as DashboardPayload
+          hasPositionsRef.current = incoming.positions.length > 0
           if (isFull) {
             setData(incoming)
           } else {

@@ -7,6 +7,7 @@ export const VENUE_META: Record<
     label: string
     shortLabel: string
     color: string
+    makerFeeBps: number
     takerFeeBps: number
     explorerUrl: string
   }
@@ -16,6 +17,7 @@ export const VENUE_META: Record<
     label: "Lighter Core",
     shortLabel: "Core",
     color: "#0C8076",
+    makerFeeBps: 0,
     takerFeeBps: 0,
     explorerUrl: "https://app.lighter.xyz",
   },
@@ -24,6 +26,7 @@ export const VENUE_META: Record<
     label: "Lighter RH",
     shortLabel: "RH",
     color: "#086057",
+    makerFeeBps: 0,
     takerFeeBps: 0,
     explorerUrl: "https://robinhoodchain.lighter.xyz",
   },
@@ -32,6 +35,7 @@ export const VENUE_META: Record<
     label: "TxFlow",
     shortLabel: "TxFlow",
     color: "#14B8A6",
+    makerFeeBps: 1.0,
     takerFeeBps: 3.5,
     explorerUrl: "https://app.txflow.com",
   },
@@ -40,6 +44,7 @@ export const VENUE_META: Record<
     label: "Arcus",
     shortLabel: "Arcus",
     color: "#2DD4BF",
+    makerFeeBps: 0.5,
     takerFeeBps: 2.5,
     explorerUrl: "https://arcus.xyz",
   },

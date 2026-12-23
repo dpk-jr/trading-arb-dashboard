@@ -653,6 +653,8 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
   const accounts: AccountSummary[] = []
   const positions: PositionRow[] = []
   const trades: TradeRow[] = []
+  const perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
+  const perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
   const marketLegs: ArbitrageLeg[] = []
   const errors: string[] = []
 
@@ -809,6 +811,87 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
         openOrdersCount: 0,
         color: cfg.color,
       })
+
+      const dMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
+      const hMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
+      const sortedFills = [...fillsList].filter((f) => f.time >= since90d).sort((a, b) => a.time - b.time)
+      const eqBase = equity - uPnlSum - realizedSum
+      let cumPnl = 0
+
+      if (sortedFills.length > 0) {
+        const startDay = new Date(since90d).toISOString().slice(0, 10)
+        dMap.set(startDay, {
+          ts: new Date(startDay + "T00:00:00Z").getTime(),
+          rawTs: since90d,
+          pnl: 0,
+          equity: Math.max(0, eqBase),
+          volume: 0,
+        })
+        const weekAgo = now - 168 * 3600 * 1000
+        let preWeekPnl = 0
+        for (const f of sortedFills) {
+          const delta = num(f.closedPnl) - num(f.fee)
+          if (f.time < weekAgo) preWeekPnl += delta
+        }
+        const startHour = new Date(weekAgo).toISOString().slice(0, 13)
+        hMap.set(startHour, {
+          ts: new Date(startHour + ":00:00Z").getTime(),
+          rawTs: weekAgo,
+          pnl: preWeekPnl,
+          equity: Math.max(0, eqBase + preWeekPnl),
+          volume: 0,
+        })
+
+        for (const f of sortedFills) {
+          cumPnl += num(f.closedPnl) - num(f.fee)
+          const vol = num(f.px) * num(f.sz)
+          const dKey = new Date(f.time).toISOString().slice(0, 10)
+          const prevD = dMap.get(dKey)
+          dMap.set(dKey, {
+            ts: new Date(dKey + "T00:00:00Z").getTime(),
+            rawTs: f.time,
+            pnl: cumPnl,
+            equity: Math.max(0, eqBase + cumPnl),
+            volume: (prevD?.volume ?? 0) + vol,
+          })
+
+          if (f.time >= weekAgo) {
+            const hKey = new Date(f.time).toISOString().slice(0, 13)
+            const prevH = hMap.get(hKey)
+            hMap.set(hKey, {
+              ts: new Date(hKey + ":00:00Z").getTime(),
+              rawTs: f.time,
+              pnl: cumPnl,
+              equity: Math.max(0, eqBase + cumPnl),
+              volume: (prevH?.volume ?? 0) + vol,
+            })
+          }
+        }
+      }
+
+      const todayKey = new Date(now).toISOString().slice(0, 10)
+      if (!dMap.has(todayKey)) {
+        dMap.set(todayKey, {
+          ts: new Date(todayKey + "T00:00:00Z").getTime(),
+          rawTs: now,
+          pnl: realizedSum,
+          equity: Math.max(0, equity),
+          volume: 0,
+        })
+      }
+      const curHourKey = new Date(now).toISOString().slice(0, 13)
+      if (!hMap.has(curHourKey)) {
+        hMap.set(curHourKey, {
+          ts: new Date(curHourKey + ":00:00Z").getTime(),
+          rawTs: now,
+          pnl: realizedSum,
+          equity: Math.max(0, equity),
+          volume: 0,
+        })
+      }
+
+      perAccountDailyMaps.push(dMap)
+      perAccountHourlyMaps.push(hMap)
     } else {
       errors.push(`${cfg.shortAddress}: ${chRes.reason?.message ?? "error"}`)
     }
@@ -828,7 +911,7 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
     error: errors.length ? errors.join("; ") : undefined,
   }
 
-  return { health, accounts, positions, trades, marketLegs }
+  return { health, accounts, positions, trades, perAccountDailyMaps, perAccountHourlyMaps, marketLegs }
 }
 
 /* ------------------------------------------------------------------ Arcus */
@@ -1198,7 +1281,9 @@ function computeArbitrage(allLegs: ArbitrageLeg[]): ArbitrageRow[] {
     const fundingSpreadApr = fundingSpread8hPct * 3 * 365
 
     const roundTripFeeBps = VENUE_META[longVenue.venue].takerFeeBps + VENUE_META[shortVenue.venue].takerFeeBps
+    const roundTripMakerFeeBps = VENUE_META[longVenue.venue].makerFeeBps + VENUE_META[shortVenue.venue].makerFeeBps
     const estNetEdgeBps = priceSpreadBps - roundTripFeeBps
+    const estMakerNetEdgeBps = priceSpreadBps - roundTripMakerFeeBps
 
     let signal: ArbitrageRow["signal"] = "NEUTRAL"
     if (estNetEdgeBps >= 8 || fundingSpreadApr >= 20) signal = "ACTIONABLE"
@@ -1209,12 +1294,15 @@ function computeArbitrage(allLegs: ArbitrageLeg[]): ArbitrageRow[] {
       symbol,
       longVenue,
       shortVenue,
+      fundingLongVenue: fundingLow,
+      fundingShortVenue: fundingHigh,
       venues,
       priceSpreadPct,
       priceSpreadBps,
       fundingSpread8hPct,
       fundingSpreadApr,
       estNetEdgeBps,
+      estMakerNetEdgeBps,
       signal,
     })
   }
@@ -1458,11 +1546,13 @@ async function buildDashboardPayloadInner(useFast: boolean): Promise<DashboardPa
     ...coreRes.perAccountDailyMaps,
     ...rhRes.perAccountDailyMaps,
     ...arcusRes.perAccountDailyMaps,
+    ...txflowRes.perAccountDailyMaps,
   ]
   const hourlyMaps = [
     ...coreRes.perAccountHourlyMaps,
     ...rhRes.perAccountHourlyMaps,
     ...arcusRes.perAccountHourlyMaps,
+    ...txflowRes.perAccountHourlyMaps,
   ]
 
   const getSettledAnchor = (key: string, liveRealized: number, liveEqNoUpnl: number) => {
@@ -1515,6 +1605,15 @@ async function buildDashboardPayloadInner(useFast: boolean): Promise<DashboardPa
       venueNetPnl("lighter-rh"),
       venueRealized("lighter-rh"),
       venueUpnl("lighter-rh")
+    ),
+    txflow: buildSeriesSet(
+      "txflow",
+      txflowRes.perAccountDailyMaps,
+      txflowRes.perAccountHourlyMaps,
+      venueEq("txflow"),
+      venueNetPnl("txflow"),
+      venueRealized("txflow"),
+      venueUpnl("txflow")
     ),
     arcus: buildSeriesSet(
       "arcus",

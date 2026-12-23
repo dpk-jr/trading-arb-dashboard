@@ -4,7 +4,7 @@ import { useMemo, useState } from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { CalendarDayPoint, DashboardPayload } from "@/lib/types"
-import { useLocale } from "./providers"
+import { useLocale, useTimezone } from "./providers"
 import { controlClass } from "./primitives"
 
 const fmtUsd = (v: number, signed = false) => {
@@ -40,7 +40,17 @@ export function getLatestMonthPnl(data: DashboardPayload): number {
 
 export function PnlCalendar({ data }: { data: DashboardPayload }) {
   const { locale, t } = useLocale()
-  const todayUtc = useMemo(() => new Date(data.generatedAt).toISOString().slice(0, 10), [data.generatedAt])
+  const { timezone } = useTimezone()
+  const todayUtc = useMemo(
+    () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: timezone === "wib" ? "Asia/Jakarta" : "UTC",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(data.generatedAt),
+    [data.generatedAt, timezone]
+  )
 
   const dayMap = useMemo(() => {
     const map = new Map<string, CalendarDayPoint>()

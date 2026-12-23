@@ -100,11 +100,12 @@ export function Overview({
       value: fmtUsd(totalNtl),
       deltaText: `${positions.length} ${t.kpiExposureSub}`,
       deltaTone: "neutral",
-      subtext: `L ${fmtUsd(longNtl)} / S ${fmtUsd(shortNtl)}`,
+      subtext: `L ${fmtUsd(longNtl)} / S ${fmtUsd(shortNtl)} · Net ${fmtUsd(longNtl - shortNtl, true)}`,
       targetSection: "positions",
       breakdown: [
         ["Long notional", fmtUsd(longNtl)],
         ["Short notional", fmtUsd(shortNtl)],
+        ["Net delta (L - S)", fmtUsd(longNtl - shortNtl, true)],
       ],
     },
     {

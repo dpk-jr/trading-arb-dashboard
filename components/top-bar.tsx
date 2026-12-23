@@ -6,7 +6,7 @@ import { useTheme } from "next-themes"
 import { CalendarDays, Download, Eye, EyeOff, LogOut, Menu, Moon, Search, Sun } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { DashboardPayload } from "@/lib/types"
-import { useLocale, usePrivacy } from "./providers"
+import { useLocale, usePrivacy, useTimezone } from "./providers"
 import { AdaptivePopover } from "./sheet"
 import { VRule, controlClass } from "./primitives"
 import { BrandMark } from "./sidebar"
@@ -32,6 +32,7 @@ export function TopBar({
 }) {
   const { locale, setLocale, t } = useLocale()
   const { hideEquity, toggleHideEquity } = usePrivacy()
+  const { timezone, setTimezone } = useTimezone()
   const { resolvedTheme, setTheme } = useTheme()
   const mounted = useSyncExternalStore(
     subscribeNoop,
@@ -162,6 +163,29 @@ export function TopBar({
           {hideEquity ? <EyeOff className="size-4" strokeWidth={1.5} /> : <Eye className="size-4" strokeWidth={1.5} />}
         </button>
 
+        {/* Timezone Toggle WIB / UTC */}
+        <div
+          role="group"
+          aria-label="Timezone"
+          className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-10 max-sm:hidden"
+        >
+          {(["wib", "utc"] as const).map((tz) => (
+            <button
+              key={tz}
+              type="button"
+              onClick={() => setTimezone(tz)}
+              className={cn(
+                "as-mono cursor-pointer rounded-md px-2 py-1 text-xs font-medium uppercase transition-colors",
+                timezone === tz
+                  ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
+                  : "text-(--as-subtle) hover:text-(--as-ink)"
+              )}
+            >
+              {tz}
+            </button>
+          ))}
+        </div>
+
         {/* Language Toggle EN / ID */}
         <div
           role="group"
@@ -255,7 +279,7 @@ export function TopBar({
                 <div className="flex items-center justify-between border-b border-(--as-line) pb-2.5">
                   <div>
                     <p className="text-sm font-medium text-(--as-ink)">{t.pnlCalendarTitle}</p>
-                    <p className="text-[11px] text-(--as-subtle)">{t.pnlCalendarSub}</p>
+                    <p className="text-[11px] text-(--as-subtle)">{t.pnlCalendarSub} ({timezone.toUpperCase()})</p>
                   </div>
                 </div>
               )}

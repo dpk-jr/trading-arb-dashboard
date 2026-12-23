@@ -1,7 +1,8 @@
 "use client"
 
 import { useMemo, useState, type ReactNode } from "react"
-import { ArrowDown, ArrowUp, ChevronDown, Filter, ListFilter } from "lucide-react"
+import { ArrowDown, ArrowUp, ChevronDown, Copy, Filter, ListFilter } from "lucide-react"
+import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import {
   DropdownMenu,
@@ -13,7 +14,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { AccountSummary, ArbitrageRow, PositionRow, TradeRow, VenueId } from "@/lib/types"
 import { VENUE_META } from "@/lib/venues"
-import { useLocale, usePrivacy } from "./providers"
+import { useLocale, usePrivacy, useTimezone } from "./providers"
 import { controlClass, menuItemClass, popupClass } from "./primitives"
 import { BottomSheet, SheetClose } from "./sheet"
 
@@ -68,6 +69,7 @@ export function DeskMonitor({
   const [sideFilter, setSideFilter] = useState<"all" | "LONG" | "SHORT">("all")
   const [signalFilter, setSignalFilter] = useState<"all" | "ACTIONABLE" | "WATCH">("all")
   const [roleFilter, setRoleFilter] = useState<"all" | "MAKER" | "TAKER">("all")
+  const [arbFeeMode, setArbFeeMode] = useState<"TAKER" | "MAKER">("TAKER")
   const [tradeWindow, setTradeWindow] = useState<TradeWindow>(90)
   const [tradeLimit, setTradeLimit] = useState(50)
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc")
@@ -294,31 +296,57 @@ export function DeskMonitor({
               </>
             )}
             {activeTab === "arbitrage" ? (
-              <div className="flex flex-col gap-2">
-                <p className="text-xs font-normal text-(--as-subtle)">{t.filterSignal}</p>
-                <div className="flex flex-wrap gap-2">
-                  {(
-                    [
-                      ["all", t.filterAll],
-                      ["ACTIONABLE", t.actionable],
-                      ["WATCH", t.watch],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setSignalFilter(id)}
-                      className={cn(
-                        controlClass,
-                        "h-10 px-3",
-                        signalFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
-                      )}
-                    >
-                      {label}
-                    </button>
-                  ))}
+              <>
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs font-normal text-(--as-subtle)">{t.filterSignal}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        ["all", t.filterAll],
+                        ["ACTIONABLE", t.actionable],
+                        ["WATCH", t.watch],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setSignalFilter(id)}
+                        className={cn(
+                          controlClass,
+                          "h-10 px-3",
+                          signalFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs font-normal text-(--as-subtle)">{t.feeModeLabel}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        ["MAKER", t.roleMaker],
+                        ["TAKER", t.roleTaker],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setArbFeeMode(id)}
+                        className={cn(
+                          controlClass,
+                          "h-10 px-3",
+                          arbFeeMode === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
             ) : (
               activeTab !== "accounts" && (
                 <div className="flex flex-col gap-2">
@@ -394,27 +422,54 @@ export function DeskMonitor({
           </DropdownMenu>
 
           {activeTab === "arbitrage" ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<button type="button" className={controlClass} />}>
-                <span className={cn(signalFilter !== "all" && "text-(--as-ink)")}>
-                  {signalFilter === "all" ? t.filterSignal : signalFilter === "ACTIONABLE" ? t.actionable : t.watch}
-                </span>
-                <ChevronDown className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" sideOffset={6} className={cn(popupClass, "w-40")}>
-                <DropdownMenuRadioGroup value={signalFilter} onValueChange={(v) => setSignalFilter(v as typeof signalFilter)}>
-                  <DropdownMenuRadioItem value="all" closeOnClick className={menuItemClass}>
-                    {t.filterAll}
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="ACTIONABLE" closeOnClick className={menuItemClass}>
-                    {t.actionable}
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="WATCH" closeOnClick className={menuItemClass}>
-                    {t.watch}
-                  </DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<button type="button" className={controlClass} />}>
+                  <span className={cn(signalFilter !== "all" && "text-(--as-ink)")}>
+                    {signalFilter === "all" ? t.filterSignal : signalFilter === "ACTIONABLE" ? t.actionable : t.watch}
+                  </span>
+                  <ChevronDown className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" sideOffset={6} className={cn(popupClass, "w-40")}>
+                  <DropdownMenuRadioGroup value={signalFilter} onValueChange={(v) => setSignalFilter(v as typeof signalFilter)}>
+                    <DropdownMenuRadioItem value="all" closeOnClick className={menuItemClass}>
+                      {t.filterAll}
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="ACTIONABLE" closeOnClick className={menuItemClass}>
+                      {t.actionable}
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="WATCH" closeOnClick className={menuItemClass}>
+                      {t.watch}
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <div
+                role="group"
+                aria-label={t.feeModeLabel}
+                className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control)"
+              >
+                {(
+                  [
+                    ["MAKER", t.roleMaker],
+                    ["TAKER", t.roleTaker],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setArbFeeMode(id)}
+                    className={cn(
+                      "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
+                      arbFeeMode === id ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
           ) : (
             activeTab !== "accounts" && (
               <DropdownMenu>
@@ -485,7 +540,9 @@ export function DeskMonitor({
       </div>
 
       {activeTab === "positions" && <PositionsView rows={filteredPositions} filtered={filtered} onReset={resetAll} />}
-      {activeTab === "arbitrage" && <ArbitrageView rows={filteredArb} filtered={filtered} onReset={resetAll} />}
+      {activeTab === "arbitrage" && (
+        <ArbitrageView rows={filteredArb} feeMode={arbFeeMode} filtered={filtered} onReset={resetAll} />
+      )}
       {activeTab === "trades" && (
         <TradesView
           rows={filteredTrades}
@@ -506,33 +563,80 @@ export function DeskMonitor({
 
 function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filtered: boolean; onReset: () => void }) {
   const { t } = useLocale()
+  const hedgedGroups = useMemo(() => {
+    const bySym = new Map<string, { symbol: string; netSize: number; uPnl: number; legs: number }>()
+    for (const p of rows) {
+      const signed = p.side === "LONG" ? p.size : -p.size
+      const prev = bySym.get(p.symbol) ?? { symbol: p.symbol, netSize: 0, uPnl: 0, legs: 0 }
+      prev.netSize += signed
+      prev.uPnl += p.unrealizedPnl
+      prev.legs += 1
+      bySym.set(p.symbol, prev)
+    }
+    return Array.from(bySym.values()).filter((g) => g.legs >= 2)
+  }, [rows])
+
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
 
+  const liqDistancePct = (p: PositionRow): number | null => {
+    if (!p.liquidationPrice || p.markPrice <= 0) return null
+    const raw =
+      p.side === "LONG"
+        ? ((p.markPrice - p.liquidationPrice) / p.markPrice) * 100
+        : ((p.liquidationPrice - p.markPrice) / p.markPrice) * 100
+    return Math.max(0, raw)
+  }
+
   return (
-    <>
+    <div className="flex flex-col gap-4">
+      {hedgedGroups.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-(--as-line) bg-(--as-sunken)/50 px-3 py-2">
+          <span className="text-xs font-medium text-(--as-subtle)">{t.hedgedPairsTitle}:</span>
+          {hedgedGroups.map((g) => (
+            <span
+              key={g.symbol}
+              className="as-mono inline-flex items-center gap-1.5 rounded-md bg-(--as-surface) px-2 py-0.5 text-xs shadow-(--as-shadow-control)"
+            >
+              <strong className="font-medium text-(--as-ink)">{g.symbol}</strong>
+              <span className="text-(--as-muted)">
+                Net {g.netSize >= 0 ? "+" : ""}
+                {g.netSize.toFixed(4)}
+              </span>
+              <span className={cn("font-medium", g.uPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                {fmtUsd(g.uPnl, true)}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+
       <ul className="-my-2 flex flex-col md:hidden">
-        {rows.map((p) => (
-          <li key={p.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <VenueDot venue={p.venue} label={p.venueLabel} />
-                <span className="font-medium text-(--as-ink)">{p.symbol}</span>
-                <SideText side={p.side} />
+        {rows.map((p) => {
+          const dist = liqDistancePct(p)
+          return (
+            <li key={p.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <VenueDot venue={p.venue} label={p.venueLabel} />
+                  <span className="font-medium text-(--as-ink)">{p.symbol}</span>
+                  <SideText side={p.side} />
+                </div>
+                <span className={cn("as-mono font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                  {fmtUsd(p.unrealizedPnl, true)}
+                </span>
               </div>
-              <span className={cn("as-mono font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                {fmtUsd(p.unrealizedPnl, true)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-xs text-(--as-muted)">
-              <span className="as-mono">
-                {p.size.toFixed(4)} ({fmtUsd(p.notionalValue)})
-              </span>
-              <span className="as-mono">
-                ${fmtPrice(p.entryPrice)} → ${fmtPrice(p.markPrice)}
-              </span>
-            </div>
-          </li>
-        ))}
+              <div className="flex items-center justify-between text-xs text-(--as-muted)">
+                <span className="as-mono">
+                  {p.size.toFixed(4)} ({fmtUsd(p.notionalValue)})
+                </span>
+                <span className="as-mono">
+                  ${fmtPrice(p.entryPrice)} → ${fmtPrice(p.markPrice)}
+                  {dist !== null ? ` · ${dist.toFixed(1)}% ${t.toLiq}` : ""}
+                </span>
+              </div>
+            </li>
+          )
+        })}
       </ul>
 
       <div className="max-md:hidden overflow-x-auto">
@@ -548,88 +652,119 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((p) => (
-              <TableRow key={p.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
-                <Td>
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-(--as-ink)">{p.symbol}</span>
-                      <VenueDot venue={p.venue} label={p.venueLabel} />
+            {rows.map((p) => {
+              const dist = liqDistancePct(p)
+              return (
+                <TableRow key={p.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
+                  <Td>
+                    <div className="flex flex-col gap-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-(--as-ink)">{p.symbol}</span>
+                        <VenueDot venue={p.venue} label={p.venueLabel} />
+                      </div>
+                      <span className="as-mono text-xs text-(--as-subtle)">{p.accountLabel}</span>
                     </div>
-                    <span className="as-mono text-xs text-(--as-subtle)">{p.accountLabel}</span>
-                  </div>
-                </Td>
-                <Td>
-                  <div className="flex items-center gap-2">
-                    <SideText side={p.side} />
-                    {p.leverage && <span className="as-mono text-xs text-(--as-subtle)">{p.leverage}x</span>}
-                  </div>
-                </Td>
-                <Td className="as-mono">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-medium text-(--as-ink)">{p.size.toFixed(4)} {p.symbol}</span>
-                    <span className="text-xs text-(--as-muted)">{fmtUsd(p.notionalValue)}</span>
-                  </div>
-                </Td>
-                <Td className="as-mono">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-(--as-ink)">${fmtPrice(p.entryPrice)}</span>
-                    <span className="text-xs text-(--as-subtle)">${fmtPrice(p.markPrice)}</span>
-                  </div>
-                </Td>
-                <Td className="as-mono">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-(--as-muted)">{p.liquidationPrice ? `$${fmtPrice(p.liquidationPrice)}` : "—"}</span>
-                    <span className="text-xs text-(--as-subtle)">{p.marginMode}</span>
-                  </div>
-                </Td>
-                <Td className="as-mono text-right">
-                  <div className="flex flex-col items-end gap-0.5">
-                    <span className={cn("font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                      {fmtUsd(p.unrealizedPnl, true)}
-                    </span>
-                    <span className={cn("text-xs", p.unrealizedPnlPct >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                      {p.unrealizedPnlPct >= 0 ? "+" : ""}
-                      {p.unrealizedPnlPct.toFixed(2)}%
-                    </span>
-                  </div>
-                </Td>
-              </TableRow>
-            ))}
+                  </Td>
+                  <Td>
+                    <div className="flex items-center gap-2">
+                      <SideText side={p.side} />
+                      {p.leverage && <span className="as-mono text-xs text-(--as-subtle)">{p.leverage}x</span>}
+                    </div>
+                  </Td>
+                  <Td className="as-mono">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-medium text-(--as-ink)">{p.size.toFixed(4)} {p.symbol}</span>
+                      <span className="text-xs text-(--as-muted)">{fmtUsd(p.notionalValue)}</span>
+                    </div>
+                  </Td>
+                  <Td className="as-mono">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-(--as-ink)">${fmtPrice(p.entryPrice)}</span>
+                      <span className="text-xs text-(--as-subtle)">${fmtPrice(p.markPrice)}</span>
+                    </div>
+                  </Td>
+                  <Td className="as-mono">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-(--as-muted)">{p.liquidationPrice ? `$${fmtPrice(p.liquidationPrice)}` : "—"}</span>
+                      <span
+                        className={cn(
+                          "text-xs",
+                          dist !== null && dist < 5
+                            ? "text-(--as-red)"
+                            : dist !== null && dist < 10
+                              ? "text-[#d97706]"
+                              : "text-(--as-subtle)"
+                        )}
+                      >
+                        {dist !== null ? `${dist.toFixed(1)}% ${t.toLiq} · ` : ""}
+                        {p.marginMode}
+                      </span>
+                    </div>
+                  </Td>
+                  <Td className="as-mono text-right">
+                    <div className="flex flex-col items-end gap-0.5">
+                      <span className={cn("font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                        {fmtUsd(p.unrealizedPnl, true)}
+                      </span>
+                      <span className={cn("text-xs", p.unrealizedPnlPct >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                        {p.unrealizedPnlPct >= 0 ? "+" : ""}
+                        {p.unrealizedPnlPct.toFixed(2)}%
+                      </span>
+                    </div>
+                  </Td>
+                </TableRow>
+              )
+            })}
           </TableBody>
         </Table>
       </div>
-    </>
+    </div>
   )
 }
 
 /* ------------------------------------------------------------------ Arbitrage */
 
-function ArbitrageView({ rows, filtered, onReset }: { rows: ArbitrageRow[]; filtered: boolean; onReset: () => void }) {
+function ArbitrageView({
+  rows,
+  feeMode,
+  filtered,
+  onReset,
+}: {
+  rows: ArbitrageRow[]
+  feeMode: "TAKER" | "MAKER"
+  filtered: boolean
+  onReset: () => void
+}) {
   const { t } = useLocale()
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
 
   return (
     <>
       <ul className="-my-2 flex flex-col md:hidden">
-        {rows.slice(0, 60).map((a) => (
-          <li key={a.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="font-medium text-(--as-ink)">{a.symbol}</span>
-                <SignalText signal={a.signal} />
+        {rows.slice(0, 60).map((a) => {
+          const edge = feeMode === "MAKER" ? (a.estMakerNetEdgeBps ?? a.estNetEdgeBps) : a.estNetEdgeBps
+          return (
+            <li key={a.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-(--as-ink)">{a.symbol}</span>
+                  <SignalText signal={a.signal} />
+                </div>
+                <span className="as-mono font-medium text-(--as-accent-fg)">
+                  {edge > 0 ? "+" : ""}
+                  {edge.toFixed(1)} bps
+                </span>
               </div>
-              <span className="as-mono font-medium text-(--as-accent-fg)">{a.priceSpreadBps.toFixed(1)} bps</span>
-            </div>
-            <div className="flex items-center justify-between text-xs text-(--as-muted)">
-              <span>
-                {a.longVenue.venueLabel} (${fmtPrice(a.longVenue.markPrice)}) → {a.shortVenue.venueLabel} ($
-                {fmtPrice(a.shortVenue.markPrice)})
-              </span>
-              <span className="as-mono text-(--as-green)">{a.fundingSpreadApr.toFixed(1)}% APR</span>
-            </div>
-          </li>
-        ))}
+              <div className="flex items-center justify-between text-xs text-(--as-muted)">
+                <span>
+                  {a.longVenue.venueLabel} (${fmtPrice(a.longVenue.markPrice)}) → {a.shortVenue.venueLabel} ($
+                  {fmtPrice(a.shortVenue.markPrice)})
+                </span>
+                <span className="as-mono text-(--as-green)">{a.fundingSpreadApr.toFixed(1)}% APR</span>
+              </div>
+            </li>
+          )
+        })}
       </ul>
 
       <div className="max-md:hidden overflow-x-auto">
@@ -646,49 +781,59 @@ function ArbitrageView({ rows, filtered, onReset }: { rows: ArbitrageRow[]; filt
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((a) => (
-              <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
-                <Td>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-medium text-(--as-ink)">{a.symbol}</span>
-                    <span className="as-mono text-xs text-(--as-subtle)">{a.venues.length} venues</span>
-                  </div>
-                </Td>
-                <Td>
-                  <div className="flex items-center gap-2">
-                    <VenueDot venue={a.longVenue.venue} label={a.longVenue.venueLabel} />
-                    <span className="as-mono text-(--as-ink)">${fmtPrice(a.longVenue.markPrice)}</span>
-                  </div>
-                </Td>
-                <Td>
-                  <div className="flex items-center gap-2">
-                    <VenueDot venue={a.shortVenue.venue} label={a.shortVenue.venueLabel} />
-                    <span className="as-mono text-(--as-ink)">${fmtPrice(a.shortVenue.markPrice)}</span>
-                  </div>
-                </Td>
-                <Td className="as-mono text-right">
-                  <div className="flex flex-col items-end gap-0.5">
-                    <span className="font-medium text-(--as-ink)">{a.priceSpreadBps.toFixed(1)} bps</span>
-                    <span className="text-xs text-(--as-subtle)">{a.priceSpreadPct.toFixed(3)}%</span>
-                  </div>
-                </Td>
-                <Td className="as-mono text-right">
-                  <div className="flex flex-col items-end gap-0.5">
-                    <span className="font-medium text-(--as-green)">{a.fundingSpreadApr.toFixed(1)}%</span>
-                    <span className="text-xs text-(--as-subtle)">{a.fundingSpread8hPct.toFixed(4)}%/8h</span>
-                  </div>
-                </Td>
-                <Td className="as-mono text-right">
-                  <span className={cn("font-medium", a.estNetEdgeBps > 0 ? "text-(--as-green)" : "text-(--as-muted)")}>
-                    {a.estNetEdgeBps > 0 ? "+" : ""}
-                    {a.estNetEdgeBps.toFixed(1)} bps
-                  </span>
-                </Td>
-                <Td className="text-right">
-                  <SignalText signal={a.signal} />
-                </Td>
-              </TableRow>
-            ))}
+            {rows.map((a) => {
+              const edge = feeMode === "MAKER" ? (a.estMakerNetEdgeBps ?? a.estNetEdgeBps) : a.estNetEdgeBps
+              const fLabel =
+                a.fundingLongVenue && a.fundingShortVenue
+                  ? `L ${VENUE_META[a.fundingLongVenue.venue].shortLabel} / S ${VENUE_META[a.fundingShortVenue.venue].shortLabel}`
+                  : `${a.fundingSpread8hPct.toFixed(4)}%/8h`
+              return (
+                <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
+                  <Td>
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-medium text-(--as-ink)">{a.symbol}</span>
+                      <span className="as-mono text-xs text-(--as-subtle)">{a.venues.length} venues</span>
+                    </div>
+                  </Td>
+                  <Td>
+                    <div className="flex items-center gap-2">
+                      <VenueDot venue={a.longVenue.venue} label={a.longVenue.venueLabel} />
+                      <span className="as-mono text-(--as-ink)">${fmtPrice(a.longVenue.markPrice)}</span>
+                    </div>
+                  </Td>
+                  <Td>
+                    <div className="flex items-center gap-2">
+                      <VenueDot venue={a.shortVenue.venue} label={a.shortVenue.venueLabel} />
+                      <span className="as-mono text-(--as-ink)">${fmtPrice(a.shortVenue.markPrice)}</span>
+                    </div>
+                  </Td>
+                  <Td className="as-mono text-right">
+                    <div className="flex flex-col items-end gap-0.5">
+                      <span className="font-medium text-(--as-ink)">{a.priceSpreadBps.toFixed(1)} bps</span>
+                      <span className="text-xs text-(--as-subtle)">{a.priceSpreadPct.toFixed(3)}%</span>
+                    </div>
+                  </Td>
+                  <Td className="as-mono text-right">
+                    <div className="flex flex-col items-end gap-0.5">
+                      <span className="font-medium text-(--as-green)">{a.fundingSpreadApr.toFixed(1)}%</span>
+                      <span className="text-xs text-(--as-subtle)">{fLabel}</span>
+                    </div>
+                  </Td>
+                  <Td className="as-mono text-right">
+                    <div className="flex flex-col items-end gap-0.5">
+                      <span className={cn("font-medium", edge > 0 ? "text-(--as-green)" : "text-(--as-muted)")}>
+                        {edge > 0 ? "+" : ""}
+                        {edge.toFixed(1)} bps
+                      </span>
+                      <span className="text-xs text-(--as-subtle)">{feeMode === "MAKER" ? t.roleMaker : t.roleTaker}</span>
+                    </div>
+                  </Td>
+                  <Td className="text-right">
+                    <SignalText signal={a.signal} />
+                  </Td>
+                </TableRow>
+              )
+            })}
           </TableBody>
         </Table>
       </div>
@@ -716,19 +861,28 @@ function TradesView({
   onReset: () => void
 }) {
   const { t } = useLocale()
+  const { timezone } = useTimezone()
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
 
   const visible = rows.slice(0, limit)
   const hasMore = visible.length < rows.length
 
-  const fmtTime = (ms: number) =>
-    new Date(ms).toLocaleString("en-US", {
+  const fmtTime = (ms: number) => {
+    const label = new Date(ms).toLocaleString("en-US", {
       month: "short",
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
+      timeZone: timezone === "wib" ? "Asia/Jakarta" : "UTC",
     })
+    return `${label} ${timezone === "wib" ? "WIB" : "UTC"}`
+  }
+
+  const copyHash = (hash: string) => {
+    navigator.clipboard?.writeText(hash).catch(() => {})
+    toast.success(t.copiedTx)
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -774,7 +928,21 @@ function TradesView({
                       <span className="font-medium text-(--as-ink)">{tr.symbol}</span>
                       <VenueDot venue={tr.venue} label={tr.venueLabel} />
                     </div>
-                    <span className="as-mono text-xs text-(--as-subtle)">{tr.accountLabel}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="as-mono text-xs text-(--as-subtle)">{tr.accountLabel}</span>
+                      {tr.txHash && (
+                        <button
+                          type="button"
+                          onClick={() => copyHash(tr.txHash!)}
+                          aria-label={t.copyTx}
+                          title={tr.txHash}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-[11px] text-(--as-subtle) hover:bg-(--as-sunken) hover:text-(--as-ink)"
+                        >
+                          <Copy className="size-3" strokeWidth={1.5} />
+                          <span className="as-mono">{tr.txHash.slice(0, 6)}…</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </Td>
                 <Td className="as-mono text-xs text-(--as-muted)">{fmtTime(tr.timestamp)}</Td>
@@ -793,13 +961,20 @@ function TradesView({
                   </div>
                 </Td>
                 <Td className="as-mono text-right">
-                  {tr.closedPnl !== null ? (
-                    <span className={cn("font-medium", tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                      {fmtUsd(tr.closedPnl, true)}
-                    </span>
-                  ) : (
-                    <span className="text-(--as-subtle)">—</span>
-                  )}
+                  <div className="flex flex-col items-end gap-0.5">
+                    {tr.closedPnl !== null ? (
+                      <span className={cn("font-medium", tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                        {fmtUsd(tr.closedPnl, true)}
+                      </span>
+                    ) : (
+                      <span className="text-(--as-subtle)">—</span>
+                    )}
+                    {tr.fee > 0 && (
+                      <span className="text-xs text-(--as-subtle)">
+                        {t.feeLabel} ${tr.fee.toFixed(2)}
+                      </span>
+                    )}
+                  </div>
                 </Td>
               </TableRow>
             ))}

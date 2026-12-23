@@ -91,17 +91,22 @@ export type ArbitrageLeg = {
   volume24h: number
 }
 
+export type TimezoneMode = "wib" | "utc"
+
 export type ArbitrageRow = {
   id: string
   symbol: string
   longVenue: ArbitrageLeg
   shortVenue: ArbitrageLeg
+  fundingLongVenue?: ArbitrageLeg
+  fundingShortVenue?: ArbitrageLeg
   venues: ArbitrageLeg[]
   priceSpreadPct: number
   priceSpreadBps: number
   fundingSpread8hPct: number
   fundingSpreadApr: number
   estNetEdgeBps: number
+  estMakerNetEdgeBps?: number
   signal: "ACTIONABLE" | "WATCH" | "NEUTRAL"
 }
 
