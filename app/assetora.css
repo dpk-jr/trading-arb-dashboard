@@ -215,7 +215,9 @@
 
 @media (max-width: 767px) {
   .assetora .cm-tip {
-    display: none;
+    min-width: 148px;
+    padding: 6px 8px;
+    font-size: 11px;
   }
 }
 

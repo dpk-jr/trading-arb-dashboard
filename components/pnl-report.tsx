@@ -664,7 +664,7 @@ export function PnlReport({
                 {VENUE_META[selectedVenue].label}
               </span>
             )}
-            <span className="as-mono min-w-0 truncate text-xs text-(--as-subtle) max-md:hidden">
+            <span className="as-mono min-w-0 truncate text-xs text-(--as-subtle)">
               {activeTimestampLabel ?? ""}
             </span>
           </div>
@@ -768,44 +768,6 @@ export function PnlReport({
                 <strong className="as-mono font-medium text-(--as-ink)">{winRate.toFixed(0)}%</strong>
               </span>
             </div>
-          )}
-        </div>
-
-        {/* Dedicated Touch Readout Strip on Mobile (keeps numbers clearly readable above finger) */}
-        <div className="flex h-7 items-center justify-between gap-2 rounded-lg bg-(--as-sunken) px-2.5 text-[11px] md:hidden">
-          {hoverIdx !== null && points[hoverIdx] ? (
-            <>
-              <div className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap">
-                <span className="as-mono shrink-0 font-medium text-(--as-ink)">
-                  {fmtTimestamp(points[hoverIdx], timeframe, locale)}
-                </span>
-                <span
-                  className={cn(
-                    "as-mono truncate",
-                    points[hoverIdx].dailyPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)"
-                  )}
-                >
-                  {timeframe === "24H" || timeframe === "7D" ? "Δ" : t.seriesDaily}:{" "}
-                  {fmtCurrency(points[hoverIdx].dailyPnl, true, false)}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => ctrlRef.current?.ch.hide({ grace: 0 })}
-                className="shrink-0 cursor-pointer rounded bg-(--as-surface) px-2 py-0.5 text-[11px] font-medium text-(--as-accent-fg) shadow-xs"
-              >
-                {t.clearInspect}
-              </button>
-            </>
-          ) : (
-            <>
-              <span className="truncate text-(--as-subtle)">{t.touchInspectHint}</span>
-              {points.at(-1) && (
-                <span className="as-mono shrink-0 text-(--as-subtle)">
-                  {fmtTimestamp(points.at(-1)!, timeframe, locale)}
-                </span>
-              )}
-            </>
           )}
         </div>
       </div>
