@@ -14,9 +14,9 @@ import {
   type CrosshairApi,
   type SeriesApi,
 } from "@/lib/chart-motion"
-import type { DashboardPayload, PnlPoint, TimezoneMode, VenueId } from "@/lib/types"
+import type { DashboardPayload, PnlPoint, VenueId } from "@/lib/types"
 import { VENUE_META } from "@/lib/venues"
-import { useLocale, usePrivacy, useTimezone } from "./providers"
+import { useLocale, usePrivacy } from "./providers"
 
 const VIEW_W = 1040
 const VIEW_H = 290
@@ -53,7 +53,7 @@ const fmtAxisUsd = (v: number, hidden = false) => {
   return `${sign}$${abs.toFixed(0)}`
 }
 
-const fmtTimestamp = (pt: PnlPoint, tf: Timeframe, locale: "en" | "id", tz: TimezoneMode) => {
+const fmtTimestamp = (pt: PnlPoint, tf: Timeframe, locale: "en" | "id") => {
   if (tf === "24H" || tf === "7D") {
     const label = new Date(pt.timestamp).toLocaleString(locale === "id" ? "id-ID" : "en-US", {
       month: "short",
@@ -61,9 +61,9 @@ const fmtTimestamp = (pt: PnlPoint, tf: Timeframe, locale: "en" | "id", tz: Time
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
-      timeZone: tz === "wib" ? "Asia/Jakarta" : "UTC",
+      timeZone: "UTC",
     })
-    return `${label} ${tz === "wib" ? "WIB" : "UTC"}`
+    return `${label} UTC`
   }
   return pt.fullDate
 }
@@ -90,7 +90,6 @@ export function PnlReport({
 }) {
   const { locale, t } = useLocale()
   const { hideEquity } = usePrivacy()
-  const { timezone } = useTimezone()
   const [timeframe, setTimeframe] = useState<Timeframe>("30D")
   const [metric, setMetric] = useState<MetricMode>("periodPnl")
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
@@ -195,13 +194,13 @@ export function PnlReport({
 
   const activeTimestampLabel = useMemo(() => {
     if (activeRange && points[activeRange.lo] && points[activeRange.hi]) {
-      return `${fmtTimestamp(points[activeRange.lo], timeframe, locale, timezone)} → ${fmtTimestamp(points[activeRange.hi], timeframe, locale, timezone)}`
+      return `${fmtTimestamp(points[activeRange.lo], timeframe, locale)} → ${fmtTimestamp(points[activeRange.hi], timeframe, locale)}`
     }
     if (hoverIdx !== null && points[hoverIdx]) {
-      return fmtTimestamp(points[hoverIdx], timeframe, locale, timezone)
+      return fmtTimestamp(points[hoverIdx], timeframe, locale)
     }
     return null
-  }, [activeRange, hoverIdx, points, timeframe, locale, timezone])
+  }, [activeRange, hoverIdx, points, timeframe, locale])
 
   const isNegative = metric !== "equity" && scrubbedValue < -0.005
 
@@ -237,7 +236,6 @@ export function PnlReport({
     timeframe,
     hideEquity,
     locale,
-    timezone,
     t,
   })
 
@@ -281,9 +279,7 @@ export function PnlReport({
       scale: initX,
       orient: "bottom",
       time: true,
-      utc: liveRef.current.timezone === "utc",
-      timeZone: liveRef.current.timezone === "wib" ? "Asia/Jakarta" : "UTC",
-      tzOffsetMin: liveRef.current.timezone === "wib" ? 420 : 0,
+      utc: true,
       min: 92,
       duration: 0,
     })
@@ -327,7 +323,7 @@ export function PnlReport({
 
         const header = document.createElement("div")
         header.className = "mb-1.5 border-b border-(--as-line) pb-1 text-[11px] font-medium text-(--as-muted)"
-        header.textContent = fmtTimestamp(pt, st.timeframe, st.locale, st.timezone)
+        header.textContent = fmtTimestamp(pt, st.timeframe, st.locale)
 
         const rows: HTMLElement[] = [header]
         const primaryLabel =
@@ -478,7 +474,6 @@ export function PnlReport({
       timeframe,
       hideEquity,
       locale,
-      timezone,
       t,
     }
 
@@ -499,7 +494,7 @@ export function PnlReport({
 
     const vMin = Math.min(...values)
     const vMax = Math.max(...values)
-    const dataSig = `${modeKey}|${count}|${t0}|${t1}|${(values.at(-1) ?? 0).toFixed(2)}|${vMin.toFixed(2)}|${vMax.toFixed(2)}|${hideEquity ? 1 : 0}|${timezone}`
+    const dataSig = `${modeKey}|${count}|${t0}|${t1}|${(values.at(-1) ?? 0).toFixed(2)}|${vMin.toFixed(2)}|${vMax.toFixed(2)}|${hideEquity ? 1 : 0}`
     if (cur.lastSig === dataSig) {
       return
     }
@@ -526,11 +521,7 @@ export function PnlReport({
     cur.lastSig = dataSig
 
     cur.ya.update(nextY, { duration })
-    cur.xa.update(nextX, {
-      duration,
-      timeZone: timezone === "wib" ? "Asia/Jakarta" : "UTC",
-      tzOffsetMin: timezone === "wib" ? 420 : 0,
-    })
+    cur.xa.update(nextX, { duration })
 
     if (metric !== "equity" && gradRef.current) {
       const y0 = Math.min(Math.max(nextY(0), PLOT[1]), PLOT[3])
@@ -592,7 +583,7 @@ export function PnlReport({
     }
 
     cur.ch.refresh()
-  }, [points, values, metric, timeframe, selectedVenue, hideEquity, locale, timezone, t])
+  }, [points, values, metric, timeframe, selectedVenue, hideEquity, locale, t])
 
   // Subtle bar dimming while hovering in Daily PnL bar mode
   useLayoutEffect(() => {

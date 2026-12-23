@@ -91,8 +91,6 @@ export type ArbitrageLeg = {
   volume24h: number
 }
 
-export type TimezoneMode = "wib" | "utc"
-
 export type ArbitrageRow = {
   id: string
   symbol: string

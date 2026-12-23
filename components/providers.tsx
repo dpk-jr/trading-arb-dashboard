@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useSyncExternalStore, type Reac
 import { ThemeProvider } from "next-themes"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { Toaster } from "@/components/ui/sonner"
-import type { Locale, TimezoneMode } from "@/lib/types"
+import type { Locale } from "@/lib/types"
 import { getDict, type Translation } from "@/lib/i18n"
 
 type LocaleContextValue = {
@@ -19,11 +19,6 @@ type PrivacyContextValue = {
   toggleHideEquity: () => void
 }
 
-type TimezoneContextValue = {
-  timezone: TimezoneMode
-  setTimezone: (tz: TimezoneMode) => void
-}
-
 const LocaleContext = createContext<LocaleContextValue>({
   locale: "en",
   setLocale: () => {},
@@ -36,11 +31,6 @@ const PrivacyContext = createContext<PrivacyContextValue>({
   toggleHideEquity: () => {},
 })
 
-const TimezoneContext = createContext<TimezoneContextValue>({
-  timezone: "wib",
-  setTimezone: () => {},
-})
-
 export function useLocale() {
   return useContext(LocaleContext)
 }
@@ -49,16 +39,10 @@ export function usePrivacy() {
   return useContext(PrivacyContext)
 }
 
-export function useTimezone() {
-  return useContext(TimezoneContext)
-}
-
 const LOCALE_KEY = "arb-locale"
 const HIDE_EQUITY_KEY = "arb-hide-equity"
-const TIMEZONE_KEY = "arb-tz"
 const listeners = new Set<() => void>()
 const privacyListeners = new Set<() => void>()
-const timezoneListeners = new Set<() => void>()
 
 function subscribeLocale(cb: () => void) {
   listeners.add(cb)
@@ -109,34 +93,9 @@ function getServerPrivacySnapshot(): boolean {
   return false
 }
 
-function subscribeTimezone(cb: () => void) {
-  timezoneListeners.add(cb)
-  const onStorage = (e: StorageEvent) => {
-    if (e.key === TIMEZONE_KEY) cb()
-  }
-  window.addEventListener("storage", onStorage)
-  return () => {
-    timezoneListeners.delete(cb)
-    window.removeEventListener("storage", onStorage)
-  }
-}
-
-function getTimezoneSnapshot(): TimezoneMode {
-  try {
-    return window.localStorage.getItem(TIMEZONE_KEY) === "utc" ? "utc" : "wib"
-  } catch {
-    return "wib"
-  }
-}
-
-function getServerTimezoneSnapshot(): TimezoneMode {
-  return "wib"
-}
-
 export function Providers({ children }: { children: ReactNode }) {
   const locale = useSyncExternalStore(subscribeLocale, getLocaleSnapshot, getServerLocaleSnapshot)
   const hideEquity = useSyncExternalStore(subscribePrivacy, getPrivacySnapshot, getServerPrivacySnapshot)
-  const timezone = useSyncExternalStore(subscribeTimezone, getTimezoneSnapshot, getServerTimezoneSnapshot)
 
   const setLocale = useCallback((l: Locale) => {
     try {
@@ -156,23 +115,14 @@ export function Providers({ children }: { children: ReactNode }) {
     setHideEquity(!getPrivacySnapshot())
   }, [setHideEquity])
 
-  const setTimezone = useCallback((tz: TimezoneMode) => {
-    try {
-      window.localStorage.setItem(TIMEZONE_KEY, tz)
-    } catch {}
-    timezoneListeners.forEach((cb) => cb())
-  }, [])
-
   return (
     <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} disableTransitionOnChange>
       <LocaleContext.Provider value={{ locale, setLocale, t: getDict(locale) }}>
         <PrivacyContext.Provider value={{ hideEquity, setHideEquity, toggleHideEquity }}>
-          <TimezoneContext.Provider value={{ timezone, setTimezone }}>
-            <TooltipProvider delay={300} closeDelay={0}>
-              {children}
-              <Toaster position="bottom-right" />
-            </TooltipProvider>
-          </TimezoneContext.Provider>
+          <TooltipProvider delay={300} closeDelay={0}>
+            {children}
+            <Toaster position="bottom-right" />
+          </TooltipProvider>
         </PrivacyContext.Provider>
       </LocaleContext.Provider>
     </ThemeProvider>

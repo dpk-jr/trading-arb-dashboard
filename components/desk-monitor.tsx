@@ -14,7 +14,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { AccountSummary, ArbitrageRow, PositionRow, TradeRow, VenueId } from "@/lib/types"
 import { VENUE_META } from "@/lib/venues"
-import { useLocale, usePrivacy, useTimezone } from "./providers"
+import { useLocale, usePrivacy } from "./providers"
 import { controlClass, menuItemClass, popupClass } from "./primitives"
 import { BottomSheet, SheetClose } from "./sheet"
 
@@ -743,24 +743,30 @@ function ArbitrageView({
       <ul className="-my-2 flex flex-col md:hidden">
         {rows.slice(0, 60).map((a) => {
           const edge = feeMode === "MAKER" ? (a.estMakerNetEdgeBps ?? a.estNetEdgeBps) : a.estNetEdgeBps
+          const fLabel =
+            a.fundingLongVenue && a.fundingShortVenue
+              ? `L ${VENUE_META[a.fundingLongVenue.venue].shortLabel} / S ${VENUE_META[a.fundingShortVenue.venue].shortLabel}`
+              : null
           return (
-            <li key={a.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
+            <li key={a.id} className="flex flex-col gap-1.5 border-b border-(--as-line) py-3 text-sm last:border-b-0">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-(--as-ink)">{a.symbol}</span>
                   <SignalText signal={a.signal} />
                 </div>
-                <span className="as-mono font-medium text-(--as-accent-fg)">
+                <span className={cn("as-mono font-medium", edge > 0 ? "text-(--as-green)" : "text-(--as-muted)")}>
                   {edge > 0 ? "+" : ""}
-                  {edge.toFixed(1)} bps
+                  {edge.toFixed(1)} bps ({feeMode === "MAKER" ? t.roleMaker : t.roleTaker})
                 </span>
               </div>
-              <div className="flex items-center justify-between text-xs text-(--as-muted)">
-                <span>
-                  {a.longVenue.venueLabel} (${fmtPrice(a.longVenue.markPrice)}) → {a.shortVenue.venueLabel} ($
-                  {fmtPrice(a.shortVenue.markPrice)})
+              <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-(--as-muted)">
+                <span className="as-mono">
+                  {VENUE_META[a.longVenue.venue].shortLabel} ${fmtPrice(a.longVenue.markPrice)} →{" "}
+                  {VENUE_META[a.shortVenue.venue].shortLabel} ${fmtPrice(a.shortVenue.markPrice)}
                 </span>
-                <span className="as-mono text-(--as-green)">{a.fundingSpreadApr.toFixed(1)}% APR</span>
+                <span className="as-mono text-(--as-green)">
+                  {a.fundingSpreadApr.toFixed(1)}% APR{fLabel ? ` (${fLabel})` : ""}
+                </span>
               </div>
             </li>
           )
@@ -861,7 +867,6 @@ function TradesView({
   onReset: () => void
 }) {
   const { t } = useLocale()
-  const { timezone } = useTimezone()
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
 
   const visible = rows.slice(0, limit)
@@ -874,9 +879,9 @@ function TradesView({
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
-      timeZone: timezone === "wib" ? "Asia/Jakarta" : "UTC",
+      timeZone: "UTC",
     })
-    return `${label} ${timezone === "wib" ? "WIB" : "UTC"}`
+    return `${label} UTC`
   }
 
   const copyHash = (hash: string) => {
@@ -888,19 +893,42 @@ function TradesView({
     <div className="flex flex-col gap-4">
       <ul className="-my-2 flex flex-col md:hidden">
         {visible.map((tr) => (
-          <li key={tr.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
+          <li key={tr.id} className="flex flex-col gap-1.5 border-b border-(--as-line) py-3 text-sm last:border-b-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <VenueDot venue={tr.venue} label={tr.venueLabel} />
                 <span className="font-medium text-(--as-ink)">{tr.symbol}</span>
                 <SideText side={tr.side === "BUY" ? "LONG" : "SHORT"} label={tr.side} />
+                <span className="as-mono text-[11px] text-(--as-subtle)">{tr.role}</span>
               </div>
-              <span className="as-mono font-medium text-(--as-ink)">{fmtUsd(tr.notional)}</span>
+              <div className="flex items-center gap-2">
+                {tr.closedPnl !== null ? (
+                  <span className={cn("as-mono font-medium", tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                    {fmtUsd(tr.closedPnl, true)}
+                  </span>
+                ) : (
+                  <span className="as-mono font-medium text-(--as-ink)">{fmtUsd(tr.notional)}</span>
+                )}
+              </div>
             </div>
-            <div className="flex items-center justify-between text-xs text-(--as-muted)">
-              <span className="as-mono">{fmtTime(tr.timestamp)}</span>
+            <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-(--as-muted)">
+              <div className="flex items-center gap-2">
+                <span className="as-mono">{fmtTime(tr.timestamp)}</span>
+                {tr.txHash && (
+                  <button
+                    type="button"
+                    onClick={() => copyHash(tr.txHash!)}
+                    aria-label={t.copyTx}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-[11px] text-(--as-subtle) hover:bg-(--as-sunken) hover:text-(--as-ink)"
+                  >
+                    <Copy className="size-3" strokeWidth={1.5} />
+                    <span className="as-mono">{tr.txHash.slice(0, 6)}…</span>
+                  </button>
+                )}
+              </div>
               <span className="as-mono">
                 {tr.size.toFixed(4)} @ ${fmtPrice(tr.price)}
+                {tr.fee > 0 ? ` · ${t.feeLabel} $${tr.fee.toFixed(2)}` : ""}
               </span>
             </div>
           </li>
@@ -1008,49 +1036,78 @@ function AccountsView({ rows, filtered, onReset }: { rows: AccountSummary[]; fil
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
 
   return (
-    <div className="overflow-x-auto">
-      <Table className="min-w-[780px] border-collapse text-sm">
-        <TableHeader>
-          <TableRow className="border-b border-(--as-line) hover:bg-transparent">
-            <Th>{t.colWallet}</Th>
-            <Th className="text-right">{t.colEquity}</Th>
-            <Th className="text-right">{t.colAvail}</Th>
-            <Th className="text-right">{t.colMarginUsed}</Th>
-            <Th className="text-right">{t.colAccPnl}</Th>
-            <Th className="text-right">{t.colPosOrders}</Th>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((a) => (
-            <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
-              <Td>
-                <div className="flex flex-col gap-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-(--as-ink)">{a.label}</span>
-                    <VenueDot venue={a.venue} label={a.venueLabel} />
-                  </div>
-                  <span className="as-mono text-xs text-(--as-subtle)">{a.address}</span>
-                </div>
-              </Td>
-              <Td className="as-mono text-right font-medium text-(--as-ink)">{fmtUsd(a.equity, false, hideEquity)}</Td>
-              <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.availableBalance, false, hideEquity)}</Td>
-              <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.marginUsed, false, hideEquity)}</Td>
-              <Td className="as-mono text-right">
-                <div className="flex flex-col items-end gap-0.5">
-                  <span className={cn("font-medium", a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                    {fmtUsd(a.unrealizedPnl, true)}
-                  </span>
-                  <span className="text-xs text-(--as-subtle)">rPnL {fmtUsd(a.realizedPnl, true, hideEquity)}</span>
-                </div>
-              </Td>
-              <Td className="as-mono text-right text-(--as-muted)">
-                {a.openPositionsCount} pos · {a.openOrdersCount} ord
-              </Td>
+    <>
+      <ul className="-my-2 flex flex-col md:hidden">
+        {rows.map((a) => (
+          <li key={a.id} className="flex flex-col gap-1.5 border-b border-(--as-line) py-3 text-sm last:border-b-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <VenueDot venue={a.venue} label={a.venueLabel} />
+                <span className="truncate font-medium text-(--as-ink)">{a.label}</span>
+              </div>
+              <span className="as-mono shrink-0 font-medium text-(--as-ink)">
+                {fmtUsd(a.equity, false, hideEquity)}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-(--as-muted)">
+              <span className="as-mono">
+                {t.colAvail} {fmtUsd(a.availableBalance, false, hideEquity)} · {a.openPositionsCount} pos
+              </span>
+              <span className="as-mono">
+                <span className={cn(a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                  uPnL {fmtUsd(a.unrealizedPnl, true)}
+                </span>{" "}
+                <span className="text-(--as-subtle)">· rPnL {fmtUsd(a.realizedPnl, true, hideEquity)}</span>
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <div className="max-md:hidden overflow-x-auto">
+        <Table className="min-w-[780px] border-collapse text-sm">
+          <TableHeader>
+            <TableRow className="border-b border-(--as-line) hover:bg-transparent">
+              <Th>{t.colWallet}</Th>
+              <Th className="text-right">{t.colEquity}</Th>
+              <Th className="text-right">{t.colAvail}</Th>
+              <Th className="text-right">{t.colMarginUsed}</Th>
+              <Th className="text-right">{t.colAccPnl}</Th>
+              <Th className="text-right">{t.colPosOrders}</Th>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+          </TableHeader>
+          <TableBody>
+            {rows.map((a) => (
+              <TableRow key={a.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
+                <Td>
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-(--as-ink)">{a.label}</span>
+                      <VenueDot venue={a.venue} label={a.venueLabel} />
+                    </div>
+                    <span className="as-mono text-xs text-(--as-subtle)">{a.address}</span>
+                  </div>
+                </Td>
+                <Td className="as-mono text-right font-medium text-(--as-ink)">{fmtUsd(a.equity, false, hideEquity)}</Td>
+                <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.availableBalance, false, hideEquity)}</Td>
+                <Td className="as-mono text-right text-(--as-muted)">{fmtUsd(a.marginUsed, false, hideEquity)}</Td>
+                <Td className="as-mono text-right">
+                  <div className="flex flex-col items-end gap-0.5">
+                    <span className={cn("font-medium", a.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                      {fmtUsd(a.unrealizedPnl, true)}
+                    </span>
+                    <span className="text-xs text-(--as-subtle)">rPnL {fmtUsd(a.realizedPnl, true, hideEquity)}</span>
+                  </div>
+                </Td>
+                <Td className="as-mono text-right text-(--as-muted)">
+                  {a.openPositionsCount} pos · {a.openOrdersCount} ord
+                </Td>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </>
   )
 }
 

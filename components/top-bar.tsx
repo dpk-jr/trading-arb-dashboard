@@ -6,13 +6,13 @@ import { useTheme } from "next-themes"
 import { CalendarDays, Download, Eye, EyeOff, LogOut, Menu, Moon, Search, Sun } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { DashboardPayload } from "@/lib/types"
-import { useLocale, usePrivacy, useTimezone } from "./providers"
+import { useLocale, usePrivacy } from "./providers"
 import { AdaptivePopover } from "./sheet"
 import { VRule, controlClass } from "./primitives"
 import { BrandMark } from "./sidebar"
 import { PnlCalendar, getLatestMonthPnl } from "./pnl-calendar"
 
-const iconButtonClass = cn(controlClass, "size-8 justify-center px-0 max-md:size-10")
+const iconButtonClass = cn(controlClass, "size-8 justify-center px-0 max-md:size-9 max-sm:size-8")
 const subscribeNoop = () => () => {}
 
 export function TopBar({
@@ -32,7 +32,6 @@ export function TopBar({
 }) {
   const { locale, setLocale, t } = useLocale()
   const { hideEquity, toggleHideEquity } = usePrivacy()
-  const { timezone, setTimezone } = useTimezone()
   const { resolvedTheme, setTheme } = useTheme()
   const mounted = useSyncExternalStore(
     subscribeNoop,
@@ -70,12 +69,12 @@ export function TopBar({
   })}`
 
   return (
-    <header className="relative flex h-16 shrink-0 items-center justify-between gap-4 border-b border-(--as-line) bg-(--as-surface) px-6 max-md:gap-2 max-md:px-4">
-      <div className="flex min-w-0 items-center gap-3">
+    <header className="relative flex h-16 shrink-0 items-center justify-between gap-4 border-b border-(--as-line) bg-(--as-surface) px-6 max-md:gap-2 max-md:px-3">
+      <div className="flex min-w-0 items-center gap-3 max-md:gap-2">
         <button type="button" aria-label="Open menu" onClick={onOpenMenu} className={cn(iconButtonClass, "lg:hidden")}>
           <Menu className="size-4" strokeWidth={1.5} />
         </button>
-        <BrandMark className="lg:hidden" />
+        <BrandMark className="hidden sm:block lg:hidden" />
 
         <div
           className={cn(
@@ -136,7 +135,7 @@ export function TopBar({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2 max-sm:gap-1.5">
         <button
           type="button"
           aria-label={t.searchLabel}
@@ -151,7 +150,7 @@ export function TopBar({
           {query && <span aria-hidden className="absolute top-2 right-2 size-1.5 rounded-full bg-(--as-blue)" />}
         </button>
 
-        {/* Hide / Show Equity Toggle */}
+        {/* Hide / Show Equity & Net PnL Toggle */}
         <button
           type="button"
           onClick={toggleHideEquity}
@@ -163,34 +162,11 @@ export function TopBar({
           {hideEquity ? <EyeOff className="size-4" strokeWidth={1.5} /> : <Eye className="size-4" strokeWidth={1.5} />}
         </button>
 
-        {/* Timezone Toggle WIB / UTC */}
-        <div
-          role="group"
-          aria-label="Timezone"
-          className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-10 max-sm:hidden"
-        >
-          {(["wib", "utc"] as const).map((tz) => (
-            <button
-              key={tz}
-              type="button"
-              onClick={() => setTimezone(tz)}
-              className={cn(
-                "as-mono cursor-pointer rounded-md px-2 py-1 text-xs font-medium uppercase transition-colors",
-                timezone === tz
-                  ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
-                  : "text-(--as-subtle) hover:text-(--as-ink)"
-              )}
-            >
-              {tz}
-            </button>
-          ))}
-        </div>
-
         {/* Language Toggle EN / ID */}
         <div
           role="group"
           aria-label="Language"
-          className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-10"
+          className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:h-9 max-sm:h-8"
         >
           {(["en", "id"] as const).map((lang) => (
             <button
@@ -198,7 +174,7 @@ export function TopBar({
               type="button"
               onClick={() => setLocale(lang)}
               className={cn(
-                "cursor-pointer rounded-md px-2 py-1 text-xs font-medium uppercase transition-colors",
+                "cursor-pointer rounded-md px-2 py-1 text-xs font-medium uppercase transition-colors max-sm:px-1.5",
                 locale === lang
                   ? "bg-(--as-surface) text-(--as-ink) shadow-xs"
                   : "text-(--as-subtle) hover:text-(--as-ink)"
@@ -230,7 +206,7 @@ export function TopBar({
             "transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]",
             "[@media(hover:hover)]:hover:bg-(--as-primary-bg-hover)",
             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--as-accent-fg)",
-            "max-md:h-10 max-sm:w-10 max-sm:px-0"
+            "max-md:h-9 max-sm:size-8 max-sm:px-0"
           )}
         >
           <Download className="size-4" strokeWidth={1.5} />
@@ -253,7 +229,7 @@ export function TopBar({
               aria-expanded={calendarOpen}
               className={cn(
                 controlClass,
-                "gap-1.5 px-2.5 max-sm:w-10 max-sm:px-0 max-sm:justify-center",
+                "gap-1.5 px-2.5 max-md:h-9 max-sm:size-8 max-sm:px-0 max-sm:justify-center",
                 calendarOpen && "bg-(--as-sunken) ring-1 ring-(--as-accent-fg)"
               )}
             >
@@ -279,7 +255,7 @@ export function TopBar({
                 <div className="flex items-center justify-between border-b border-(--as-line) pb-2.5">
                   <div>
                     <p className="text-sm font-medium text-(--as-ink)">{t.pnlCalendarTitle}</p>
-                    <p className="text-[11px] text-(--as-subtle)">{t.pnlCalendarSub} ({timezone.toUpperCase()})</p>
+                    <p className="text-[11px] text-(--as-subtle)">{t.pnlCalendarSub} (UTC)</p>
                   </div>
                 </div>
               )}
