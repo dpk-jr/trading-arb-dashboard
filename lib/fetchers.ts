@@ -2014,8 +2014,12 @@ export async function buildDashboardPayload(opts?: {
     .join("|")
 
   const now = Date.now()
+  const sameUtcDay =
+    lastFullHistoryAt > 0 &&
+    new Date(now).toISOString().slice(0, 10) === new Date(lastFullHistoryAt).toISOString().slice(0, 10)
   const useFast = Boolean(
     opts?.fast &&
+      sameUtcDay &&
       accountsSig === lastFullHistoryKey &&
       now - lastFullHistoryAt < HISTORY_CACHE_TTL_MS &&
       lighterPnlCache.size >= 1

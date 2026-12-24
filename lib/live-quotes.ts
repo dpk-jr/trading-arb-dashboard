@@ -29,12 +29,61 @@ const num = (v: unknown, fb = 0): number => {
 
 function patchSeriesTail(
   series: Record<"24H" | "7D" | "30D" | "90D", PnlPoint[]>,
-  deltaPnl: number
+  deltaPnl: number,
+  ts = Date.now()
 ): Record<"24H" | "7D" | "30D" | "90D", PnlPoint[]> {
   if (Math.abs(deltaPnl) <= 1e-6) return series
-  const patchPts = (pts: PnlPoint[]) => {
+  const todayUtc = new Date(ts).toISOString().slice(0, 10)
+  const utcMidnightMs = new Date(todayUtc + "T00:00:00Z").getTime()
+  const pad2 = (n: number) => String(n).padStart(2, "0")
+  const d = new Date(ts)
+  const curHourLabel = `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`
+  const curDayLabel = d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+
+  const patchDailyOrHourly = (pts: PnlPoint[], is24h: boolean, isDaily: boolean) => {
     if (pts.length === 0) return pts
     const last = pts[pts.length - 1]
+    if ((is24h || isDaily) && last.fullDate < todayUtc) {
+      const nextPnl = last.pnl + deltaPnl
+      const nextEq = Math.max(0, last.equity + deltaPnl)
+      if (is24h) {
+        return [
+          {
+            timestamp: utcMidnightMs,
+            label: "00:00",
+            fullDate: todayUtc,
+            equity: Math.max(0, last.equity),
+            pnl: last.pnl,
+            dailyPnl: 0,
+            prevPnl: last.pnl,
+            volume: 0,
+          },
+          {
+            timestamp: Math.max(utcMidnightMs + 60_000, ts),
+            label: curHourLabel,
+            fullDate: todayUtc,
+            equity: nextEq,
+            pnl: nextPnl,
+            dailyPnl: deltaPnl,
+            prevPnl: last.pnl,
+            volume: 0,
+          },
+        ]
+      }
+      return [
+        ...pts,
+        {
+          timestamp: utcMidnightMs,
+          label: curDayLabel,
+          fullDate: todayUtc,
+          equity: nextEq,
+          pnl: nextPnl,
+          dailyPnl: deltaPnl,
+          prevPnl: last.pnl,
+          volume: 0,
+        },
+      ]
+    }
     const updatedLast: PnlPoint = {
       ...last,
       equity: Math.max(0, last.equity + deltaPnl),
@@ -44,10 +93,10 @@ function patchSeriesTail(
     return [...pts.slice(0, -1), updatedLast]
   }
   return {
-    "24H": patchPts(series["24H"]),
-    "7D": patchPts(series["7D"]),
-    "30D": patchPts(series["30D"]),
-    "90D": patchPts(series["90D"]),
+    "24H": patchDailyOrHourly(series["24H"], true, false),
+    "7D": patchDailyOrHourly(series["7D"], false, false),
+    "30D": patchDailyOrHourly(series["30D"], false, true),
+    "90D": patchDailyOrHourly(series["90D"], false, true),
   }
 }
 
@@ -189,7 +238,7 @@ export function applyLiveQuotesToPayload(
     ? nextPositions.filter((p) => p.side === "SHORT").reduce((s, p) => s + p.notionalValue, 0)
     : prev.summary.shortNotional
 
-  const nextPnlSeries = anyPosChanged ? patchSeriesTail(prev.pnlSeries, deltaUpnlTotal) : prev.pnlSeries
+  const nextPnlSeries = anyPosChanged ? patchSeriesTail(prev.pnlSeries, deltaUpnlTotal, nowTs) : prev.pnlSeries
   const nextCalendar = anyPosChanged ? syncCalendarToday(prev.dailyCalendar, nowTs, nextNetPnl, nextEquity) : prev.dailyCalendar
   let nextVenuePnlSeries = prev.venuePnlSeries
   if (anyPosChanged && prev.venuePnlSeries) {
@@ -197,7 +246,7 @@ export function applyLiveQuotesToPayload(
     for (const [venue, vDelta] of deltaByVenue.entries()) {
       const existing = updatedVenueSeries[venue]
       if (existing && Math.abs(vDelta) > 1e-6) {
-        updatedVenueSeries[venue] = patchSeriesTail(existing, vDelta)
+        updatedVenueSeries[venue] = patchSeriesTail(existing, vDelta, nowTs)
       }
     }
     nextVenuePnlSeries = updatedVenueSeries
