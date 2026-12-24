@@ -16,7 +16,7 @@ import { MONITORED_ACCOUNTS, VENUE_META } from "./venues"
 
 const TIMEOUT_MS = 6000
 
-type CachedMapEntry = { ts: number; rawTs: number; pnl: number; equity: number; volume?: number }
+type CachedMapEntry = { ts: number; rawTs: number; pnl: number; equity: number; volume?: number; seedPnl?: number }
 const lighterPnlCache = new Map<
   string,
   {
@@ -49,8 +49,8 @@ const lighterAccountFallback = new Map<
 const arcusPnlCache = new Map<
   string,
   {
-    daily: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>>
-    hourly: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>>
+    daily: Array<Map<string, CachedMapEntry>>
+    hourly: Array<Map<string, CachedMapEntry>>
   }
 >()
 const arcusTradesCache = new Map<string, TradeRow[]>()
@@ -63,7 +63,7 @@ let txflowCtxCache: {
   at: number
   legs: ArbitrageLeg[]
 } | null = null
-const txflowLedgerCache = new Map<string, { at: number; netDeposits: number }>()
+const txflowLedgerCache = new Map<string, { at: number; netDeposits: number; firstLedgerTs: number | null }>()
 let tradexyzCtxCache: {
   at: number
   legs: ArbitrageLeg[]
@@ -529,7 +529,8 @@ async function fetchLighterVenue(
           ).then(({ data }) => {
             for (const pt of data.pnl ?? []) {
               const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
-              const dayKey = new Date(tsMs).toISOString().slice(0, 10)
+              const effectiveTs = tsMs % 86_400_000 === 0 ? tsMs - 1 : tsMs
+              const dayKey = new Date(effectiveTs).toISOString().slice(0, 10)
               const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
               const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + num(pt.trade_pnl) + num(pt.pool_pnl))
               const prev = acctDailyMap.get(dayKey)
@@ -576,15 +577,15 @@ async function fetchLighterVenue(
       })
     )
 
-    // First pass: assign each visible subaccount's own /api/v1/pnl total
+    // Lighter /api/v1/pnl trade_pnl includes open unrealizedPnl; subtract acct.unrealizedPnl so Net PnL never double-counts uPnL
     for (const { cfg, raw, hiddenEmpty } of subaccountTasks) {
       if (hiddenEmpty) continue
       const subPnl = latestPnlBySub.get(`${cfg.id}:${raw.index}`)
       if (subPnl === undefined) continue
       const acct = accounts.find((a) => a.configId === cfg.id && a.accountIndex === raw.index)
-      if (acct) acct.realizedPnl = subPnl
+      if (acct) acct.realizedPnl = subPnl - acct.unrealizedPnl
     }
-    // Second pass: fold any closed/emptied subaccount realized PnL into the wallet's primary account
+    // Second pass: fold any closed/emptied subaccount realized PnL (0 open positions/uPnL) into the wallet's primary account
     for (const { cfg, raw, hiddenEmpty } of subaccountTasks) {
       if (!hiddenEmpty) continue
       const subPnl = latestPnlBySub.get(`${cfg.id}:${raw.index}`)
@@ -710,8 +711,8 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
   const accounts: AccountSummary[] = []
   const positions: PositionRow[] = []
   const trades: TradeRow[] = []
-  const perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
-  const perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
+  const perAccountDailyMaps: Array<Map<string, CachedMapEntry>> = []
+  const perAccountHourlyMaps: Array<Map<string, CachedMapEntry>> = []
   const marketLegs: ArbitrageLeg[] = []
   const errors: string[] = []
 
@@ -780,11 +781,11 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
         txflowPost<TxFlowClearinghouse>({ type: "clearinghouseState", user: cfg.address }),
         txflowPost<{ data?: { data?: TxFlowFill[] } | TxFlowFill[] }>({ type: "userFills", user: cfg.address }),
         reuseLedger && cachedLedger
-          ? Promise.resolve({ cached: cachedLedger.netDeposits })
+          ? Promise.resolve({ cached: cachedLedger })
           : txflowPost<{
               data?:
-                | { data?: Array<{ delta?: { type?: string; usdc?: string; amount?: string } }> }
-                | Array<{ delta?: { type?: string; usdc?: string; amount?: string } }>
+                | { data?: Array<{ time?: number; delta?: { type?: string; usdc?: string; amount?: string } }> }
+                | Array<{ time?: number; delta?: { type?: string; usdc?: string; amount?: string } }>
             }>({ type: "userNonFundingLedgerUpdates", user: cfg.address, startTime: 0 }),
       ])
       return { cfg, chRes, fillsRes, ledgerRes }
@@ -825,24 +826,32 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
     }
 
     const addrKey = cfg.address.toLowerCase()
-    let netDep: number | null = txflowLedgerCache.get(addrKey)?.netDeposits ?? null
+    const prevCachedLedger = txflowLedgerCache.get(addrKey)
+    let netDep: number | null = prevCachedLedger?.netDeposits ?? null
+    let firstLedgerTs: number | null = prevCachedLedger?.firstLedgerTs ?? null
     if (ledgerRes.status === "fulfilled") {
       const val = ledgerRes.value
       if ("cached" in val) {
-        netDep = val.cached
+        netDep = val.cached.netDeposits
+        firstLedgerTs = val.cached.firstLedgerTs
       } else {
         const rawLedger = val.data?.data
         const updates = Array.isArray(rawLedger) ? rawLedger : Array.isArray(rawLedger?.data) ? rawLedger.data : []
         if (updates.length > 0) {
           let depSum = 0
+          let minTs = Infinity
           for (const u of updates) {
             const typ = u.delta?.type
             const amt = num(u.delta?.usdc ?? u.delta?.amount)
             if (typ === "deposit") depSum += amt
             else if (typ === "withdraw") depSum -= amt
+            if (typeof u.time === "number" && u.time > 0 && u.time < minTs) {
+              minTs = u.time
+            }
           }
           netDep = depSum
-          txflowLedgerCache.set(addrKey, { at: Date.now(), netDeposits: depSum })
+          firstLedgerTs = Number.isFinite(minTs) ? minTs : null
+          txflowLedgerCache.set(addrKey, { at: Date.now(), netDeposits: depSum, firstLedgerTs })
         }
       }
     }
@@ -915,23 +924,46 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
         color: cfg.color,
       })
 
-      const dMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
-      const hMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
+      const dMap = new Map<string, CachedMapEntry>()
+      const hMap = new Map<string, CachedMapEntry>()
       const sortedFills = [...fillsList].filter((f) => f.time >= since90d).sort((a, b) => a.time - b.time)
       const fills90dPnl = sortedFills.reduce((acc, f) => acc + num(f.closedPnl) - num(f.fee), 0)
-      const priorPnl = realizedSum - fills90dPnl
-      const eqBase = equity - uPnlSum - realizedSum
+      const netPnlAcc = realizedSum + uPnlSum
+      const priorPnl = netPnlAcc - fills90dPnl
+      const eqBase = equity - netPnlAcc
       let cumPnl = priorPnl
 
       if (sortedFills.length > 0) {
-        const startDay = new Date(since90d).toISOString().slice(0, 10)
-        dMap.set(startDay, {
-          ts: new Date(startDay + "T00:00:00Z").getTime(),
-          rawTs: since90d,
-          pnl: priorPnl,
-          equity: Math.max(0, eqBase + priorPnl),
-          volume: 0,
-        })
+        const firstFillDayMs = new Date(new Date(sortedFills[0].time).toISOString().slice(0, 10) + "T00:00:00Z").getTime()
+        const anchorStartMs = new Date(
+          new Date(Math.max(since90d, firstLedgerTs ?? since90d)).toISOString().slice(0, 10) + "T00:00:00Z"
+        ).getTime()
+        if (anchorStartMs < firstFillDayMs) {
+          const daysGap = Math.max(1, Math.round((firstFillDayMs - anchorStartMs) / 86_400_000))
+          for (let step = 0; step < daysGap; step++) {
+            const tMs = anchorStartMs + step * 86_400_000
+            const dKey = new Date(tMs).toISOString().slice(0, 10)
+            const interpPnl = priorPnl * (step / daysGap)
+            dMap.set(dKey, {
+              ts: tMs,
+              rawTs: tMs,
+              pnl: interpPnl,
+              equity: Math.max(0, eqBase + interpPnl),
+              volume: 0,
+            })
+          }
+        } else {
+          const startDay = new Date(since90d).toISOString().slice(0, 10)
+          dMap.set(startDay, {
+            ts: new Date(startDay + "T00:00:00Z").getTime(),
+            rawTs: since90d,
+            pnl: priorPnl,
+            equity: Math.max(0, eqBase + priorPnl),
+            volume: 0,
+            seedPnl: Math.abs(priorPnl) > 0.01 ? priorPnl : undefined,
+          })
+        }
+
         const weekAgo = now - 168 * 3600 * 1000
         let preWeekPnl = priorPnl
         for (const f of sortedFills) {
@@ -975,25 +1007,23 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
       }
 
       const todayKey = new Date(now).toISOString().slice(0, 10)
-      if (!dMap.has(todayKey)) {
-        dMap.set(todayKey, {
-          ts: new Date(todayKey + "T00:00:00Z").getTime(),
-          rawTs: now,
-          pnl: realizedSum,
-          equity: Math.max(0, equity),
-          volume: 0,
-        })
-      }
+      const prevTodayD = dMap.get(todayKey)
+      dMap.set(todayKey, {
+        ts: new Date(todayKey + "T00:00:00Z").getTime(),
+        rawTs: now,
+        pnl: netPnlAcc,
+        equity: Math.max(0, equity),
+        volume: prevTodayD?.volume ?? 0,
+      })
       const curHourKey = new Date(now).toISOString().slice(0, 13)
-      if (!hMap.has(curHourKey)) {
-        hMap.set(curHourKey, {
-          ts: new Date(curHourKey + ":00:00Z").getTime(),
-          rawTs: now,
-          pnl: realizedSum,
-          equity: Math.max(0, equity),
-          volume: 0,
-        })
-      }
+      const prevCurH = hMap.get(curHourKey)
+      hMap.set(curHourKey, {
+        ts: new Date(curHourKey + ":00:00Z").getTime(),
+        rawTs: now,
+        pnl: netPnlAcc,
+        equity: Math.max(0, equity),
+        volume: prevCurH?.volume ?? 0,
+      })
 
       perAccountDailyMaps.push(dMap)
       perAccountHourlyMaps.push(hMap)
@@ -1092,8 +1122,8 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
   const accounts: AccountSummary[] = []
   const positions: PositionRow[] = []
   let trades: TradeRow[] = []
-  let perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>> = []
-  let perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>> = []
+  let perAccountDailyMaps: Array<Map<string, CachedMapEntry>> = []
+  let perAccountHourlyMaps: Array<Map<string, CachedMapEntry>> = []
   const marketLegs: ArbitrageLeg[] = []
   const errors: string[] = []
 
@@ -1180,8 +1210,8 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
 
     if (portRes.status === "fulfilled") {
       const seriesMap = new Map(portRes.value.data.data ?? [])
-      const acctDailyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>()
-      const acctHourlyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number }>()
+      const acctDailyMap = new Map<string, CachedMapEntry>()
+      const acctHourlyMap = new Map<string, CachedMapEntry>()
 
       const totalAll = seriesMap.get("totalAll")
       if (totalAll?.accountEquityHistory) {
@@ -1293,15 +1323,21 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
         color: cfg.color,
       })
 
+      const netPnlAcc = realized + uPnlSum
       const dMap = perAccountDailyMaps.at(-1)
       if (dMap && dMap.size > 0) {
-        const latestDaily = Array.from(dMap.values()).sort((x, y) => x.ts - y.ts).at(-1)
+        const sortedDaily = Array.from(dMap.values()).sort((x, y) => x.ts - y.ts)
+        const latestDaily = sortedDaily.at(-1)
         if (latestDaily) {
-          const pnlOff = realized - latestDaily.pnl
+          const pnlOff = netPnlAcc - latestDaily.pnl
           const eqOff = eq - latestDaily.equity
           for (const v of dMap.values()) {
             v.pnl += pnlOff
             v.equity = Math.max(0, v.equity + eqOff)
+          }
+          const earliestDaily = sortedDaily[0]
+          if (earliestDaily && Math.abs(earliestDaily.pnl) > 0.01) {
+            earliestDaily.seedPnl = earliestDaily.pnl
           }
         }
       }
@@ -1309,7 +1345,7 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
       if (hMap && hMap.size > 0) {
         const latestHourly = Array.from(hMap.values()).sort((x, y) => x.ts - y.ts).at(-1)
         if (latestHourly) {
-          const pnlOff = realized - latestHourly.pnl
+          const pnlOff = netPnlAcc - latestHourly.pnl
           const eqOff = eq - latestHourly.equity
           for (const v of hMap.values()) {
             v.pnl += pnlOff
@@ -1720,7 +1756,7 @@ async function fetchTradeXyzVenue(configs: AccountConfig[], fast = false) {
 /* ------------------------------------------------------------------ Time Series Merger */
 
 function mergePnlTimeline(
-  maps: Array<Map<string, { ts: number; rawTs?: number; pnl: number; equity: number; volume?: number }>>,
+  maps: Array<Map<string, CachedMapEntry>>,
   keysCount: number,
   isHourly: boolean,
   currentEquityFallback: number,
@@ -1752,10 +1788,13 @@ function mergePnlTimeline(
   // seed accounts whose first snapshot lands later in the window with their earliest snapshot so equity/PnL don't jump from 0.
   const firstKey = sortedKeys[0]
   const lastPerSource = maps.map((m) => {
-    if (isHourly && m.size > 0 && !m.has(firstKey)) {
+    if (m.size > 0 && !m.has(firstKey)) {
       const earliestKey = Array.from(m.keys()).sort()[0]
       const earliest = earliestKey ? m.get(earliestKey) : undefined
-      if (earliest) return { pnl: earliest.pnl, equity: earliest.equity }
+      if (earliest) {
+        if (isHourly) return { pnl: earliest.pnl, equity: earliest.equity }
+        if (earliest.seedPnl !== undefined) return { pnl: earliest.seedPnl, equity: 0 }
+      }
     }
     return { pnl: 0, equity: 0 }
   })
@@ -1889,9 +1928,9 @@ function buildUtcTodaySeries(
   const utcMidnightMs = new Date(todayUtc + "T00:00:00Z").getTime()
 
   const prevDay = [...dailyAligned].reverse().find((d) => d.fullDate < todayUtc)
-  const preMidnightHour = [...hourlyAligned].reverse().find((h) => h.timestamp < utcMidnightMs)
-  const basePnl0 = prevDay?.pnl ?? preMidnightHour?.pnl ?? hourlyAligned[0]?.pnl ?? liveNetPnl
-  const baseEq0 = prevDay?.equity ?? preMidnightHour?.equity ?? hourlyAligned[0]?.equity ?? liveEquity
+  const preMidnightHour = [...hourlyAligned].reverse().find((h) => h.timestamp <= utcMidnightMs)
+  const basePnl0 = preMidnightHour?.pnl ?? prevDay?.pnl ?? hourlyAligned[0]?.pnl ?? liveNetPnl
+  const baseEq0 = preMidnightHour?.equity ?? prevDay?.equity ?? hourlyAligned[0]?.equity ?? liveEquity
 
   const afterMidnight = hourlyAligned.filter((p) => p.timestamp > utcMidnightMs)
   const rawPts: PnlPoint[] = [
@@ -2104,10 +2143,10 @@ async function buildDashboardPayloadInner(
     ...tradexyzRes.perAccountHourlyMaps,
   ]
 
-  const getSettledAnchor = (key: string, liveRealized: number, liveEqNoUpnl: number) => {
+  const getSettledAnchor = (key: string, liveNetPnlVal: number, liveEqVal: number) => {
     const scopedKey = `${accountsSig}:${key}`
     if (!useFast || !settledTailAnchor.has(scopedKey)) {
-      settledTailAnchor.set(scopedKey, { pnl: liveRealized, eq: liveEqNoUpnl })
+      settledTailAnchor.set(scopedKey, { pnl: liveNetPnlVal, eq: liveEqVal })
     }
     return settledTailAnchor.get(scopedKey)!
   }
@@ -2117,11 +2156,9 @@ async function buildDashboardPayloadInner(
     dMaps: typeof dailyMaps,
     hMaps: typeof hourlyMaps,
     eq: number,
-    pnl: number,
-    realizedPnl: number,
-    uPnl: number
+    pnl: number
   ) => {
-    const anchor = getSettledAnchor(key, realizedPnl, eq - uPnl)
+    const anchor = getSettledAnchor(key, pnl, eq)
     const nowTs = Date.now()
     const hourlyAligned = alignSeriesTail(mergePnlTimeline(hMaps, 168, true, eq, pnl), eq, pnl, anchor.pnl, anchor.eq)
     const d30 = alignSeriesTail(
@@ -2146,7 +2183,7 @@ async function buildDashboardPayloadInner(
     }
   }
 
-  const pnlSeries = buildSeriesSet("all", dailyMaps, hourlyMaps, totalEquity, netPnl, totalRealizedPnl, totalUnrealizedPnl)
+  const pnlSeries = buildSeriesSet("all", dailyMaps, hourlyMaps, totalEquity, netPnl)
 
   const venueEq = (v: VenueId) => accounts.filter((a) => a.venue === v).reduce((s, a) => s + a.equity, 0)
   const venueRealized = (v: VenueId) => accounts.filter((a) => a.venue === v).reduce((s, a) => s + a.realizedPnl, 0)
@@ -2159,49 +2196,39 @@ async function buildDashboardPayloadInner(
       coreRes.perAccountDailyMaps,
       coreRes.perAccountHourlyMaps,
       venueEq("lighter-core"),
-      venueNetPnl("lighter-core"),
-      venueRealized("lighter-core"),
-      venueUpnl("lighter-core")
+      venueNetPnl("lighter-core")
     ),
     "lighter-rh": buildSeriesSet(
       "lighter-rh",
       rhRes.perAccountDailyMaps,
       rhRes.perAccountHourlyMaps,
       venueEq("lighter-rh"),
-      venueNetPnl("lighter-rh"),
-      venueRealized("lighter-rh"),
-      venueUpnl("lighter-rh")
+      venueNetPnl("lighter-rh")
     ),
     txflow: buildSeriesSet(
       "txflow",
       txflowRes.perAccountDailyMaps,
       txflowRes.perAccountHourlyMaps,
       venueEq("txflow"),
-      venueNetPnl("txflow"),
-      venueRealized("txflow"),
-      venueUpnl("txflow")
+      venueNetPnl("txflow")
     ),
     arcus: buildSeriesSet(
       "arcus",
       arcusRes.perAccountDailyMaps,
       arcusRes.perAccountHourlyMaps,
       venueEq("arcus"),
-      venueNetPnl("arcus"),
-      venueRealized("arcus"),
-      venueUpnl("arcus")
+      venueNetPnl("arcus")
     ),
     tradexyz: buildSeriesSet(
       "tradexyz",
       tradexyzRes.perAccountDailyMaps,
       tradexyzRes.perAccountHourlyMaps,
       venueEq("tradexyz"),
-      venueNetPnl("tradexyz"),
-      venueRealized("tradexyz"),
-      venueUpnl("tradexyz")
+      venueNetPnl("tradexyz")
     ),
   }
 
-  const allAnchor = getSettledAnchor("all", totalRealizedPnl, totalEquity - totalUnrealizedPnl)
+  const allAnchor = getSettledAnchor("all", netPnl, totalEquity)
   const calendarPoints = alignSeriesTail(
     ensureTodayDailyPoint(mergePnlTimeline(dailyMaps, 185, false, totalEquity, netPnl), Date.now(), totalEquity, netPnl),
     totalEquity,
