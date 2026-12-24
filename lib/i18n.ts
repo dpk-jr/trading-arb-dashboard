@@ -187,6 +187,9 @@ export const DICT = {
     touchInspectHint: "Tap or slide chart to inspect",
     clearInspect: "Latest",
     tradeVolShort: "Vol",
+    filterTradeType: "All types",
+    tradeTypeClosed: "Closed PnL",
+    tradeTypeOpen: "Open",
   },
   id: {
     brand: "Trading Arb",
@@ -374,6 +377,9 @@ export const DICT = {
     touchInspectHint: "Ketuk atau geser grafik untuk detail",
     clearInspect: "Terbaru",
     tradeVolShort: "Vol",
+    filterTradeType: "Semua tipe",
+    tradeTypeClosed: "Closed PnL",
+    tradeTypeOpen: "Open",
   },
 } as const
 

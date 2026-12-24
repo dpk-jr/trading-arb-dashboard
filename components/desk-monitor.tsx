@@ -76,6 +76,7 @@ export function DeskMonitor({
   const [sideFilter, setSideFilter] = useState<"all" | "LONG" | "SHORT">("all")
   const [signalFilter, setSignalFilter] = useState<"all" | "ACTIONABLE" | "WATCH">("all")
   const [roleFilter, setRoleFilter] = useState<"all" | "MAKER" | "TAKER">("all")
+  const [tradeTypeFilter, setTradeTypeFilter] = useState<"all" | "CLOSED" | "OPEN">("all")
   const [arbFeeMode, setArbFeeMode] = useState<"TAKER" | "MAKER">("TAKER")
   const [tradeWindow, setTradeWindow] = useState<TradeWindow>(90)
   const [tradeLimit, setTradeLimit] = useState(50)
@@ -103,10 +104,15 @@ export function DeskMonitor({
         if (tr.side !== wantSide) return false
       }
       if (roleFilter !== "all" && tr.role !== roleFilter) return false
+      if (tradeTypeFilter !== "all") {
+        const isClosed = tr.closedPnl !== null && Math.abs(tr.closedPnl) > 0
+        if (tradeTypeFilter === "CLOSED" && !isClosed) return false
+        if (tradeTypeFilter === "OPEN" && isClosed) return false
+      }
       return true
     })
     return out.sort((a, b) => (sortDir === "desc" ? b.timestamp - a.timestamp : a.timestamp - b.timestamp))
-  }, [trades, generatedAt, tradeWindow, sideFilter, roleFilter, sortDir])
+  }, [trades, generatedAt, tradeWindow, sideFilter, roleFilter, tradeTypeFilter, sortDir])
 
   const filteredAccounts = useMemo(() => {
     return [...accounts].sort((a, b) => (sortDir === "desc" ? b.equity - a.equity : a.equity - b.equity))
@@ -119,7 +125,7 @@ export function DeskMonitor({
         ? 1
         : 0
       : activeTab === "trades"
-        ? (sideFilter !== "all" ? 1 : 0) + (roleFilter !== "all" ? 1 : 0)
+        ? (sideFilter !== "all" ? 1 : 0) + (roleFilter !== "all" ? 1 : 0) + (tradeTypeFilter !== "all" ? 1 : 0)
         : activeTab === "positions"
           ? sideFilter !== "all"
             ? 1
@@ -151,12 +157,18 @@ export function DeskMonitor({
   ]
 
   const filtered =
-    selectedVenue !== "all" || sideFilter !== "all" || signalFilter !== "all" || roleFilter !== "all" || hasQuery
+    selectedVenue !== "all" ||
+    sideFilter !== "all" ||
+    signalFilter !== "all" ||
+    roleFilter !== "all" ||
+    tradeTypeFilter !== "all" ||
+    hasQuery
 
   const resetAll = () => {
     setSideFilter("all")
     setSignalFilter("all")
     setRoleFilter("all")
+    setTradeTypeFilter("all")
     setTradeWindow(90)
     setTradeLimit(50)
     onReset()
@@ -279,6 +291,34 @@ export function DeskMonitor({
                                 controlClass,
                                 "h-10 px-3",
                                 roleFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
+                              )}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <p className="text-xs font-normal text-(--as-subtle)">{t.filterTradeType}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {(
+                            [
+                              ["all", t.filterAll],
+                              ["CLOSED", t.tradeTypeClosed],
+                              ["OPEN", t.tradeTypeOpen],
+                            ] as const
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => {
+                                setTradeTypeFilter(id)
+                                setTradeLimit(50)
+                              }}
+                              className={cn(
+                                controlClass,
+                                "h-10 px-3",
+                                tradeTypeFilter === id && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
                               )}
                             >
                               {label}
@@ -519,34 +559,68 @@ export function DeskMonitor({
           )}
 
           {activeTab === "trades" && (
-            <div
-              role="group"
-              aria-label={t.filterRole}
-              className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control)"
-            >
-              {(
-                [
-                  ["all", t.filterAll],
-                  ["MAKER", t.roleMaker],
-                  ["TAKER", t.roleTaker],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setRoleFilter(id)
-                    setTradeLimit(50)
-                  }}
-                  className={cn(
-                    "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
-                    roleFilter === id ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<button type="button" className={controlClass} />}>
+                  <span className={cn(tradeTypeFilter !== "all" && "text-(--as-ink)")}>
+                    {tradeTypeFilter === "all"
+                      ? t.filterTradeType
+                      : tradeTypeFilter === "CLOSED"
+                        ? t.tradeTypeClosed
+                        : t.tradeTypeOpen}
+                  </span>
+                  <ChevronDown className="size-4 text-(--as-subtle)" strokeWidth={1.5} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" sideOffset={6} className={cn(popupClass, "w-40")}>
+                  <DropdownMenuRadioGroup
+                    value={tradeTypeFilter}
+                    onValueChange={(v) => {
+                      setTradeTypeFilter(v as typeof tradeTypeFilter)
+                      setTradeLimit(50)
+                    }}
+                  >
+                    <DropdownMenuRadioItem value="all" closeOnClick className={menuItemClass}>
+                      {t.filterTradeType}
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="CLOSED" closeOnClick className={menuItemClass}>
+                      {t.tradeTypeClosed}
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="OPEN" closeOnClick className={menuItemClass}>
+                      {t.tradeTypeOpen}
+                    </DropdownMenuRadioItem>
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <div
+                role="group"
+                aria-label={t.filterRole}
+                className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control)"
+              >
+                {(
+                  [
+                    ["all", t.filterAll],
+                    ["MAKER", t.roleMaker],
+                    ["TAKER", t.roleTaker],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setRoleFilter(id)
+                      setTradeLimit(50)
+                    }}
+                    className={cn(
+                      "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors",
+                      roleFilter === id ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
+                    )}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
           )}
 
           <button
@@ -934,7 +1008,7 @@ function TradesView({
                 <span className="as-mono text-[11px] text-(--as-subtle)">{tr.role}</span>
               </div>
               <div className="flex items-center gap-2">
-                {tr.closedPnl !== null ? (
+                {tr.closedPnl !== null && Math.abs(tr.closedPnl) > 0 ? (
                   <span className={cn("as-mono font-medium", tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                     {fmtUsd(tr.closedPnl, true)}
                   </span>
@@ -1025,7 +1099,7 @@ function TradesView({
                 </Td>
                 <Td className="as-mono text-right">
                   <div className="flex flex-col items-end gap-0.5">
-                    {tr.closedPnl !== null ? (
+                    {tr.closedPnl !== null && Math.abs(tr.closedPnl) > 0 ? (
                       <span className={cn("font-medium", tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                         {fmtUsd(tr.closedPnl, true)}
                       </span>
