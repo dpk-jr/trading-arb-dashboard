@@ -60,6 +60,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   const syncEpochRef = useRef(0)
   const latestQuotesRef = useRef<LiveQuoteMap | null>(null)
   const txflowUniverseRef = useRef<Array<{ symbol: string; index: number }>>(initialData?.txflowUniverse ?? [])
+  const serverGeneratedAtRef = useRef<number>(initialData?.generatedAt ?? 0)
 
   const [activeNav, setActiveNav] = useState<NavSection>("overview")
   const [activeTab, setActiveTab] = useState<MonitorTab>("positions")
@@ -95,7 +96,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
       getTxFlowUniverse: () => txflowUniverseRef.current,
       onQuotes: (quotes) => {
         latestQuotesRef.current = quotes
-        setData((prev) => applyLiveQuotesToPayload(prev, quotes))
+        setData((prev) => applyLiveQuotesToPayload(prev, quotes, Math.max(0, serverGeneratedAtRef.current - 500)))
       },
     })
     return stop
@@ -140,11 +141,12 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
         if (res.ok && !cancelled && myEpoch === syncEpochRef.current) {
           const incoming = (await res.json()) as DashboardPayload
           hasPositionsRef.current = incoming.positions.length > 0
+          serverGeneratedAtRef.current = incoming.generatedAt
           if (incoming.txflowUniverse && incoming.txflowUniverse.length > 0) {
             txflowUniverseRef.current = incoming.txflowUniverse
           }
           const applyQuotes = (snap: DashboardPayload) =>
-            latestQuotesRef.current ? applyLiveQuotesToPayload(snap, latestQuotesRef.current) : snap
+            latestQuotesRef.current ? applyLiveQuotesToPayload(snap, latestQuotesRef.current, incoming.generatedAt - 500) : snap
 
           if (isFull) {
             setData(applyQuotes(incoming))

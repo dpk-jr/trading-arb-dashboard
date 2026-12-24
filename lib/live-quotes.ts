@@ -1,9 +1,16 @@
 "use client"
 
 import { computeArbitrage, normalizeSymbol } from "./arbitrage"
-import type { ArbitrageLeg, DashboardPayload, VenueId } from "./types"
+import type { ArbitrageLeg, DashboardPayload, PnlPoint, VenueId } from "./types"
 
-export type LiveQuoteMap = Record<VenueId, Map<string, { markPrice: number; oraclePrice?: number; volume24h?: number }>>
+export type LiveQuote = {
+  markPrice: number
+  oraclePrice?: number
+  volume24h?: number
+  updatedAt: number
+}
+
+export type LiveQuoteMap = Record<VenueId, Map<string, LiveQuote>>
 
 function emptyQuoteMap(): LiveQuoteMap {
   return {
@@ -19,19 +26,48 @@ const num = (v: unknown, fb = 0): number => {
   return Number.isFinite(n) ? n : fb
 }
 
+function patchSeriesTail(
+  series: Record<"24H" | "7D" | "30D" | "90D", PnlPoint[]>,
+  deltaPnl: number
+): Record<"24H" | "7D" | "30D" | "90D", PnlPoint[]> {
+  if (Math.abs(deltaPnl) <= 1e-6) return series
+  const patchPts = (pts: PnlPoint[]) => {
+    if (pts.length === 0) return pts
+    const last = pts[pts.length - 1]
+    const updatedLast: PnlPoint = {
+      ...last,
+      equity: Math.max(0, last.equity + deltaPnl),
+      pnl: last.pnl + deltaPnl,
+      dailyPnl: last.dailyPnl + deltaPnl,
+    }
+    return [...pts.slice(0, -1), updatedLast]
+  }
+  return {
+    "24H": patchPts(series["24H"]),
+    "7D": patchPts(series["7D"]),
+    "30D": patchPts(series["30D"]),
+    "90D": patchPts(series["90D"]),
+  }
+}
+
 /**
  * Applies ultra-low-latency direct venue quotes onto the latest DashboardPayload snapshot:
  * - Updates arbitrage legs, spreads, signals, and Top Arb KPI immediately
  * - Updates open positions' mark prices, notional exposure, and mark-to-market uPnL
+ * - Synchronizes account equity/uPnL, KPI totals, and PnL/Equity chart tails consistently
  */
-export function applyLiveQuotesToPayload(prev: DashboardPayload, quotes: LiveQuoteMap): DashboardPayload {
+export function applyLiveQuotesToPayload(
+  prev: DashboardPayload,
+  quotes: LiveQuoteMap,
+  minQuoteTs = 0
+): DashboardPayload {
   let anyArbChanged = false
   const allUpdatedLegs: ArbitrageLeg[] = []
 
   for (const row of prev.arbitrage) {
     for (const leg of row.venues) {
       const q = quotes[leg.venue]?.get(leg.symbol)
-      if (q && q.markPrice > 0 && Math.abs(q.markPrice - leg.markPrice) > 1e-12) {
+      if (q && q.updatedAt >= minQuoteTs && q.markPrice > 0 && Math.abs(q.markPrice - leg.markPrice) > 1e-12) {
         anyArbChanged = true
         allUpdatedLegs.push({
           ...leg,
@@ -47,30 +83,70 @@ export function applyLiveQuotesToPayload(prev: DashboardPayload, quotes: LiveQuo
 
   let anyPosChanged = false
   let deltaUpnlTotal = 0
+  const deltaByAccount = new Map<string, number>()
+  const deltaByAccountFallback = new Map<string, number>()
+  const deltaByVenue = new Map<VenueId, number>()
+
   const nextPositions = prev.positions.map((pos) => {
     const q = quotes[pos.venue]?.get(pos.symbol)
-    if (!q || q.markPrice <= 0 || Math.abs(q.markPrice - pos.markPrice) <= 1e-12) return pos
+    if (!q || q.updatedAt < minQuoteTs || q.markPrice <= 0 || Math.abs(q.markPrice - pos.markPrice) <= 1e-12) {
+      return pos
+    }
     anyPosChanged = true
     const newMark = q.markPrice
     const diff = pos.side === "LONG" ? (newMark - pos.markPrice) * pos.size : (pos.markPrice - newMark) * pos.size
     deltaUpnlTotal += diff
+
+    const exactKey = `${pos.venue}:${pos.address.toLowerCase()}:${pos.accountLabel}`
+    const fbKey = `${pos.venue}:${pos.address.toLowerCase()}`
+    deltaByAccount.set(exactKey, (deltaByAccount.get(exactKey) ?? 0) + diff)
+    deltaByAccountFallback.set(fbKey, (deltaByAccountFallback.get(fbKey) ?? 0) + diff)
+    deltaByVenue.set(pos.venue, (deltaByVenue.get(pos.venue) ?? 0) + diff)
+
     const newUpnl = pos.unrealizedPnl + diff
     const newNotional = pos.size * newMark
-    const scaleRatio = pos.notionalValue > 0 ? newNotional / pos.notionalValue : 1
+    const marginBasis = pos.leverage && pos.leverage > 0 ? newNotional / pos.leverage : newNotional
+    const nextPct = marginBasis > 0 ? (newUpnl / marginBasis) * 100 : pos.unrealizedPnlPct
+
     return {
       ...pos,
       markPrice: newMark,
       notionalValue: newNotional,
       unrealizedPnl: newUpnl,
-      unrealizedPnlPct: scaleRatio > 0 && Math.abs(pos.unrealizedPnl) > 1e-6 ? pos.unrealizedPnlPct * (newUpnl / pos.unrealizedPnl) : pos.unrealizedPnlPct,
+      unrealizedPnlPct: nextPct,
     }
   })
 
   if (!anyArbChanged && !anyPosChanged) return prev
 
   const nextArbitrage = anyArbChanged ? computeArbitrage(allUpdatedLegs) : prev.arbitrage
+
+  const accountCounts = new Map<string, number>()
+  for (const a of prev.accounts) {
+    const k = `${a.venue}:${a.address.toLowerCase()}`
+    accountCounts.set(k, (accountCounts.get(k) ?? 0) + 1)
+  }
+
+  const nextAccounts = anyPosChanged
+    ? prev.accounts.map((a) => {
+        const exactKey = `${a.venue}:${a.address.toLowerCase()}:${a.label}`
+        const fbKey = `${a.venue}:${a.address.toLowerCase()}`
+        const delta =
+          deltaByAccount.get(exactKey) ??
+          ((accountCounts.get(fbKey) ?? 0) === 1 ? deltaByAccountFallback.get(fbKey) : undefined) ??
+          0
+        if (Math.abs(delta) <= 1e-12) return a
+        return {
+          ...a,
+          equity: Math.max(0, a.equity + delta),
+          unrealizedPnl: a.unrealizedPnl + delta,
+        }
+      })
+    : prev.accounts
+
+  const nextEquity = anyPosChanged ? Math.max(0, prev.summary.totalEquity + deltaUpnlTotal) : prev.summary.totalEquity
   const nextUnrealized = anyPosChanged ? prev.summary.totalUnrealizedPnl + deltaUpnlTotal : prev.summary.totalUnrealizedPnl
-  const nextNetPnl = anyPosChanged ? prev.summary.totalRealizedPnl + nextUnrealized : prev.summary.netPnl
+  const nextNetPnl = anyPosChanged ? prev.summary.netPnl + deltaUpnlTotal : prev.summary.netPnl
   const nextLongNtl = anyPosChanged
     ? nextPositions.filter((p) => p.side === "LONG").reduce((s, p) => s + p.notionalValue, 0)
     : prev.summary.longNotional
@@ -78,24 +154,17 @@ export function applyLiveQuotesToPayload(prev: DashboardPayload, quotes: LiveQuo
     ? nextPositions.filter((p) => p.side === "SHORT").reduce((s, p) => s + p.notionalValue, 0)
     : prev.summary.shortNotional
 
-  let nextPnlSeries = prev.pnlSeries
-  if (anyPosChanged && Math.abs(deltaUpnlTotal) > 1e-6) {
-    const patchSeries = (pts: typeof prev.pnlSeries["24H"]) => {
-      if (pts.length === 0) return pts
-      const last = pts[pts.length - 1]
-      const updatedLast = {
-        ...last,
-        pnl: nextNetPnl,
-        dailyPnl: last.dailyPnl + (nextNetPnl - last.pnl),
+  const nextPnlSeries = anyPosChanged ? patchSeriesTail(prev.pnlSeries, deltaUpnlTotal) : prev.pnlSeries
+  let nextVenuePnlSeries = prev.venuePnlSeries
+  if (anyPosChanged && prev.venuePnlSeries) {
+    const updatedVenueSeries = { ...prev.venuePnlSeries }
+    for (const [venue, vDelta] of deltaByVenue.entries()) {
+      const existing = updatedVenueSeries[venue]
+      if (existing && Math.abs(vDelta) > 1e-6) {
+        updatedVenueSeries[venue] = patchSeriesTail(existing, vDelta)
       }
-      return [...pts.slice(0, -1), updatedLast]
     }
-    nextPnlSeries = {
-      "24H": patchSeries(prev.pnlSeries["24H"]),
-      "7D": patchSeries(prev.pnlSeries["7D"]),
-      "30D": patchSeries(prev.pnlSeries["30D"]),
-      "90D": patchSeries(prev.pnlSeries["90D"]),
-    }
+    nextVenuePnlSeries = updatedVenueSeries
   }
 
   return {
@@ -103,9 +172,12 @@ export function applyLiveQuotesToPayload(prev: DashboardPayload, quotes: LiveQuo
     generatedAt: Date.now(),
     arbitrage: nextArbitrage,
     positions: nextPositions,
+    accounts: nextAccounts,
     pnlSeries: nextPnlSeries,
+    venuePnlSeries: nextVenuePnlSeries,
     summary: {
       ...prev.summary,
+      totalEquity: nextEquity,
       totalUnrealizedPnl: nextUnrealized,
       netPnl: nextNetPnl,
       longNotional: nextLongNtl,
@@ -119,16 +191,17 @@ export function applyLiveQuotesToPayload(prev: DashboardPayload, quotes: LiveQuo
 }
 
 export function startDirectVenueQuotes({
-  getTxFlowUniverse,
   onQuotes,
 }: {
-  getTxFlowUniverse: () => Array<{ symbol: string; index: number }>
+  getTxFlowUniverse?: () => Array<{ symbol: string; index: number }>
   onQuotes: (quotes: LiveQuoteMap) => void
 }): () => void {
   let stopped = false
   const quotes = emptyQuoteMap()
-  let ws: WebSocket | null = null
-  let wsTimer: ReturnType<typeof setTimeout> | null = null
+  let coreWs: WebSocket | null = null
+  let coreWsTimer: ReturnType<typeof setTimeout> | null = null
+  let txWs: WebSocket | null = null
+  let txWsTimer: ReturnType<typeof setTimeout> | null = null
   let pollTimer: ReturnType<typeof setTimeout> | null = null
   let flushRaf: number | null = null
   let lastCoreWsAt = 0
@@ -144,16 +217,16 @@ export function startDirectVenueQuotes({
   const connectCoreWs = () => {
     if (stopped || document.visibilityState === "hidden") return
     try {
-      ws = new WebSocket("wss://mainnet.zklighter.elliot.ai/stream")
+      coreWs = new WebSocket("wss://mainnet.zklighter.elliot.ai/stream")
     } catch {
       return
     }
-    ws.onopen = () => {
+    coreWs.onopen = () => {
       try {
-        ws?.send(JSON.stringify({ type: "subscribe", channel: "market_stats/all" }))
+        coreWs?.send(JSON.stringify({ type: "subscribe", channel: "market_stats/all" }))
       } catch {}
     }
-    ws.onmessage = (ev) => {
+    coreWs.onmessage = (ev) => {
       if (stopped) return
       try {
         const msg = JSON.parse(String(ev.data)) as {
@@ -163,6 +236,7 @@ export function startDirectVenueQuotes({
           >
         }
         if (!msg.market_stats) return
+        const now = Date.now()
         let changed = false
         for (const item of Object.values(msg.market_stats)) {
           const sym = item.symbol ? normalizeSymbol(item.symbol) : ""
@@ -174,21 +248,70 @@ export function startDirectVenueQuotes({
           if (!prev || Math.abs(prev.markPrice - mark) > 1e-12) {
             changed = true
           }
-          quotes["lighter-core"].set(sym, { markPrice: mark, oraclePrice: oracle, volume24h: vol })
+          quotes["lighter-core"].set(sym, { markPrice: mark, oraclePrice: oracle, volume24h: vol, updatedAt: now })
         }
-        lastCoreWsAt = Date.now()
+        lastCoreWsAt = now
         if (changed) scheduleFlush()
       } catch {}
     }
-    ws.onclose = () => {
-      ws = null
+    coreWs.onclose = () => {
+      coreWs = null
       if (!stopped && document.visibilityState === "visible") {
-        wsTimer = setTimeout(connectCoreWs, 2000)
+        coreWsTimer = setTimeout(connectCoreWs, 2000)
       }
     }
-    ws.onerror = () => {
+    coreWs.onerror = () => {
       try {
-        ws?.close()
+        coreWs?.close()
+      } catch {}
+    }
+  }
+
+  const connectTxFlowWs = () => {
+    if (stopped || document.visibilityState === "hidden") return
+    try {
+      txWs = new WebSocket("wss://rpc.txflow.com/ws")
+    } catch {
+      return
+    }
+    txWs.onopen = () => {
+      try {
+        txWs?.send(JSON.stringify({ method: "subscribe", subscription: { type: "allMids" } }))
+      } catch {}
+    }
+    txWs.onmessage = (ev) => {
+      if (stopped) return
+      try {
+        const msg = JSON.parse(String(ev.data)) as {
+          channel?: string
+          data?: { mids?: Record<string, string | number> }
+        }
+        const mids = msg.data?.mids
+        if (!mids) return
+        const now = Date.now()
+        let changed = false
+        for (const [rawSym, rawPx] of Object.entries(mids)) {
+          const sym = normalizeSymbol(rawSym)
+          const mark = num(rawPx)
+          if (!sym || mark <= 0) continue
+          const prev = quotes.txflow.get(sym)
+          if (!prev || Math.abs(prev.markPrice - mark) > 1e-12) {
+            changed = true
+          }
+          quotes.txflow.set(sym, { markPrice: mark, updatedAt: now })
+        }
+        if (changed) scheduleFlush()
+      } catch {}
+    }
+    txWs.onclose = () => {
+      txWs = null
+      if (!stopped && document.visibilityState === "visible") {
+        txWsTimer = setTimeout(connectTxFlowWs, 2000)
+      }
+    }
+    txWs.onerror = () => {
+      try {
+        txWs?.close()
       } catch {}
     }
   }
@@ -206,6 +329,7 @@ export function startDirectVenueQuotes({
         daily_quote_token_volume?: number
       }>
     }
+    const now = Date.now()
     let changed = false
     for (const m of json.order_book_details ?? []) {
       if (m.market_type !== "perp") continue
@@ -216,7 +340,7 @@ export function startDirectVenueQuotes({
       const vol = num(m.daily_quote_token_volume)
       const prev = quotes[venue].get(sym)
       if (!prev || Math.abs(prev.markPrice - mark) > 1e-12) changed = true
-      quotes[venue].set(sym, { markPrice: mark, oraclePrice: oracle, volume24h: vol })
+      quotes[venue].set(sym, { markPrice: mark, oraclePrice: oracle, volume24h: vol, updatedAt: now })
     }
     return changed
   }
@@ -235,6 +359,7 @@ export function startDirectVenueQuotes({
         volume24hNotional?: string
       }>
     }
+    const now = Date.now()
     let changed = false
     for (const m of json.markets ?? []) {
       if (m.status !== "ONLINE") continue
@@ -245,48 +370,7 @@ export function startDirectVenueQuotes({
       const vol = num(m.volume24hNotional)
       const prev = quotes.arcus.get(sym)
       if (!prev || Math.abs(prev.markPrice - mark) > 1e-12) changed = true
-      quotes.arcus.set(sym, { markPrice: mark, oraclePrice: oracle, volume24h: vol })
-    }
-    return changed
-  }
-
-  const fetchTxFlowBooks = async () => {
-    const uni = getTxFlowUniverse()
-    if (uni.length === 0) return false
-    let changed = false
-    const resList = await Promise.allSettled(
-      uni.slice(0, 12).map(async (u) => {
-        const res = await fetch("https://rpc.txflow.com/info", {
-          method: "POST",
-          cache: "no-store",
-          signal: AbortSignal.timeout(2000),
-          headers: { "Content-Type": "application/json", "x-api-version": "2026-08-16" },
-          body: JSON.stringify({ type: "activeAssetCtx", coin: String(u.index) }),
-        })
-        if (!res.ok) return null
-        const json = (await res.json()) as {
-          data?: { markPx?: string; oraclePx?: string; dayNtlVlm?: string; nodeCtx?: { markPx?: string; oraclePx?: string } }
-        }
-        const d = json.data
-        const mark = num(d?.nodeCtx?.markPx ?? d?.markPx)
-        if (mark <= 0) return null
-        return {
-          symbol: u.symbol,
-          markPrice: mark,
-          oraclePrice: num(d?.nodeCtx?.oraclePx ?? d?.oraclePx, mark),
-          volume24h: num(d?.dayNtlVlm),
-        }
-      })
-    )
-    for (const r of resList) {
-      if (r.status !== "fulfilled" || !r.value) continue
-      const prev = quotes.txflow.get(r.value.symbol)
-      if (!prev || Math.abs(prev.markPrice - r.value.markPrice) > 1e-12) changed = true
-      quotes.txflow.set(r.value.symbol, {
-        markPrice: r.value.markPrice,
-        oraclePrice: r.value.oraclePrice,
-        volume24h: r.value.volume24h,
-      })
+      quotes.arcus.set(sym, { markPrice: mark, oraclePrice: oracle, volume24h: vol, updatedAt: now })
     }
     return changed
   }
@@ -297,7 +381,6 @@ export function startDirectVenueQuotes({
     const tasks: Array<Promise<boolean>> = [
       fetchLighterBooks("lighter-rh", "https://api.rh.lighter.xyz/api/v1/orderBookDetails").catch(() => false),
       fetchArcusBooks().catch(() => false),
-      fetchTxFlowBooks().catch(() => false),
     ]
     if (needCoreRest) {
       tasks.push(fetchLighterBooks("lighter-core", "https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails").catch(() => false))
@@ -319,21 +402,31 @@ export function startDirectVenueQuotes({
         clearTimeout(pollTimer)
         pollTimer = null
       }
-      if (wsTimer) {
-        clearTimeout(wsTimer)
-        wsTimer = null
+      if (coreWsTimer) {
+        clearTimeout(coreWsTimer)
+        coreWsTimer = null
+      }
+      if (txWsTimer) {
+        clearTimeout(txWsTimer)
+        txWsTimer = null
       }
       try {
-        ws?.close()
+        coreWs?.close()
       } catch {}
-      ws = null
+      coreWs = null
+      try {
+        txWs?.close()
+      } catch {}
+      txWs = null
     } else if (!stopped) {
-      if (!ws) connectCoreWs()
+      if (!coreWs) connectCoreWs()
+      if (!txWs) connectTxFlowWs()
       if (!pollTimer) void runDirectPoll()
     }
   }
 
   connectCoreWs()
+  connectTxFlowWs()
   void runDirectPoll()
   document.addEventListener("visibilitychange", onVisibility)
 
@@ -341,10 +434,14 @@ export function startDirectVenueQuotes({
     stopped = true
     document.removeEventListener("visibilitychange", onVisibility)
     if (pollTimer) clearTimeout(pollTimer)
-    if (wsTimer) clearTimeout(wsTimer)
+    if (coreWsTimer) clearTimeout(coreWsTimer)
+    if (txWsTimer) clearTimeout(txWsTimer)
     if (flushRaf !== null) window.cancelAnimationFrame(flushRaf)
     try {
-      ws?.close()
+      coreWs?.close()
+    } catch {}
+    try {
+      txWs?.close()
     } catch {}
   }
 }

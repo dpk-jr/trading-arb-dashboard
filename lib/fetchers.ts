@@ -2,7 +2,6 @@ import type {
   AccountConfig,
   AccountSummary,
   ArbitrageLeg,
-  ArbitrageRow,
   CalendarDayPoint,
   DashboardAlert,
   DashboardPayload,
@@ -59,6 +58,10 @@ const arcusTradesCache = new Map<string, TradeRow[]>()
 let txflowMetaCache: {
   at: number
   universe: Array<{ name: string; index: number; haltTrading?: boolean }>
+} | null = null
+let txflowCtxCache: {
+  at: number
+  legs: ArbitrageLeg[]
 } | null = null
 
 function mergeTradesById(recent: TradeRow[], historical: TradeRow[]): TradeRow[] {
@@ -121,12 +124,12 @@ const num = (v: unknown, fallback = 0): number => {
 
 const formatDayLabel = (ms: number) => {
   const d = new Date(ms)
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" })
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
 }
 
 const formatHourLabel = (ms: number) => {
   const d = new Date(ms)
-  return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false })
+  return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" })
 }
 
 const timeAgo = (ms: number): string => {
@@ -710,19 +713,27 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
         volume24h: num(d?.dayNtlVlm),
       })
     }
-    return out
+    if (out.length > 0) {
+      txflowCtxCache = { at: Date.now(), legs: out }
+      return out
+    }
+    return txflowCtxCache?.legs ?? []
   }
 
+  const hasFreshCtx = fast && txflowCtxCache && now - txflowCtxCache.at < 10_000
   const hasFreshMeta = fast && txflowMetaCache && now - txflowMetaCache.at < 300_000
-  const metaCtxPromise: Promise<ArbitrageLeg[]> = hasFreshMeta && txflowMetaCache
-    ? fetchAssetCtxLegs(txflowMetaCache.universe)
-    : txflowPost<TxFlowMeta>({ type: "perpMeta" })
-        .then((r) => {
-          const uni = r.data.data?.universe ?? []
-          txflowMetaCache = { at: Date.now(), universe: uni }
-          return fetchAssetCtxLegs(uni)
-        })
-        .catch(() => [])
+  const metaCtxPromise: Promise<ArbitrageLeg[]> =
+    hasFreshCtx && txflowCtxCache
+      ? Promise.resolve(txflowCtxCache.legs)
+      : hasFreshMeta && txflowMetaCache
+        ? fetchAssetCtxLegs(txflowMetaCache.universe)
+        : txflowPost<TxFlowMeta>({ type: "perpMeta" })
+            .then((r) => {
+              const uni = r.data.data?.universe ?? []
+              txflowMetaCache = { at: Date.now(), universe: uni }
+              return fetchAssetCtxLegs(uni)
+            })
+            .catch(() => txflowCtxCache?.legs ?? [])
 
   const [ctxLegs, ...acctBundles] = await Promise.all([
     metaCtxPromise,
@@ -1488,6 +1499,9 @@ async function buildDashboardPayloadInner(
   for (const leg of [...coreRes.marketLegs, ...rhRes.marketLegs, ...arcusRes.marketLegs]) {
     discovered.add(leg.symbol)
   }
+  for (const pos of [...coreRes.positions, ...rhRes.positions, ...txflowRes.positions, ...arcusRes.positions]) {
+    discovered.add(pos.symbol)
+  }
   cachedOverlapSymbols = discovered
 
   const venueHealth = [coreRes.health, rhRes.health, txflowRes.health, arcusRes.health]
@@ -1655,9 +1669,17 @@ async function buildDashboardPayloadInner(
     })
   }
 
+  const openPositionSymbols = new Set(positions.map((p) => p.symbol))
   const txflowUniverse = (txflowMetaCache?.universe ?? [])
     .filter((u) => !u.haltTrading && discovered.has(normalizeSymbol(u.name)))
-    .slice(0, 12)
+    .sort((a, b) => {
+      const sa = normalizeSymbol(a.name)
+      const sb = normalizeSymbol(b.name)
+      const pa = openPositionSymbols.has(sa) ? 2 : DEFAULT_OVERLAP_SYMBOLS.has(sa) ? 1 : 0
+      const pb = openPositionSymbols.has(sb) ? 2 : DEFAULT_OVERLAP_SYMBOLS.has(sb) ? 1 : 0
+      return pb - pa
+    })
+    .slice(0, 10)
     .map((u) => ({ symbol: normalizeSymbol(u.name), index: u.index }))
 
   return {

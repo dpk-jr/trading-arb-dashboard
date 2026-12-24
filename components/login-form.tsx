@@ -73,6 +73,7 @@ export function LoginForm() {
         retryAfterSec?: number
       }
       if (res.ok) {
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.assign("/")
         return
       }
