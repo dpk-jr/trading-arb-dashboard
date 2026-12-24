@@ -899,6 +899,29 @@ function TradesView({
   onReset: () => void
 }) {
   const { t } = useLocale()
+
+  const summary = useMemo(() => {
+    let volume = 0
+    let fees = 0
+    let closedPnl = 0
+    let hasClosed = false
+    let maker = 0
+    let taker = 0
+    for (const tr of rows) {
+      volume += tr.notional
+      fees += tr.fee
+      if (tr.closedPnl !== null) {
+        closedPnl += tr.closedPnl
+        hasClosed = true
+      }
+      if (tr.role === "MAKER") maker++
+      else if (tr.role === "TAKER") taker++
+    }
+    const roleTotal = maker + taker
+    const makerPct = roleTotal > 0 ? Math.round((maker / roleTotal) * 100) : 0
+    return { volume, fees, closedPnl, hasClosed, maker, taker, makerPct }
+  }, [rows])
+
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
 
   const visible = rows.slice(0, limit)
@@ -923,6 +946,49 @@ function TradesView({
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3 rounded-lg border border-(--as-line) bg-(--as-sunken)/50 px-3.5 py-2.5 md:grid-cols-4">
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] text-(--as-subtle)">{t.tradeFillsLabel}</span>
+          <span className="as-mono text-sm font-medium text-(--as-ink)">
+            {rows.length.toLocaleString("en-US")}
+            <span className="ml-1.5 text-[11px] font-normal text-(--as-subtle)">({tradeWindow}D)</span>
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5 max-md:text-right">
+          <span className="text-[11px] text-(--as-subtle)">{t.tradeVolumeLabel}</span>
+          <span className="as-mono text-sm font-medium text-(--as-ink)">{fmtUsd(summary.volume)}</span>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11px] text-(--as-subtle)">{t.tradeMakerRatio}</span>
+          <span className="as-mono text-sm font-medium text-(--as-ink)">
+            {summary.makerPct}%
+            <span className="ml-1.5 text-[11px] font-normal text-(--as-subtle)">
+              {summary.maker}M / {summary.taker}T
+            </span>
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5 md:text-right max-md:text-right">
+          <span className="text-[11px] text-(--as-subtle)">{t.tradeClosedPnlLabel}</span>
+          <span
+            className={cn(
+              "as-mono text-sm font-medium",
+              !summary.hasClosed
+                ? "text-(--as-subtle)"
+                : summary.closedPnl >= 0
+                  ? "text-(--as-green)"
+                  : "text-(--as-red)"
+            )}
+          >
+            {summary.hasClosed ? fmtUsd(summary.closedPnl, true) : "—"}
+            {summary.fees > 0 && (
+              <span className="ml-1.5 text-[11px] font-normal text-(--as-subtle)">
+                · {t.feeLabel} ${summary.fees.toFixed(2)}
+              </span>
+            )}
+          </span>
+        </div>
+      </div>
+
       <ul className="-my-2 flex flex-col md:hidden">
         {visible.map((tr) => (
           <li key={tr.id} className="flex flex-col gap-1.5 border-b border-(--as-line) py-3 text-sm last:border-b-0">
@@ -939,7 +1005,10 @@ function TradesView({
                     {fmtUsd(tr.closedPnl, true)}
                   </span>
                 ) : (
-                  <span className="as-mono font-medium text-(--as-ink)">{fmtUsd(tr.notional)}</span>
+                  <span className="as-mono text-xs text-(--as-muted)">
+                    <span className="mr-1 text-(--as-subtle)">{t.tradeVolShort}</span>
+                    <span className="font-medium text-(--as-ink)">{fmtUsd(tr.notional)}</span>
+                  </span>
                 )}
               </div>
             </div>

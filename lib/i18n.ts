@@ -186,6 +186,11 @@ export const DICT = {
     openWalletsTab: "Open Wallets tab",
     touchInspectHint: "Tap or slide chart to inspect",
     clearInspect: "Latest",
+    tradeFillsLabel: "Fills",
+    tradeVolumeLabel: "Volume",
+    tradeMakerRatio: "Maker",
+    tradeClosedPnlLabel: "Closed PnL",
+    tradeVolShort: "Vol",
   },
   id: {
     brand: "Trading Arb",
@@ -372,6 +377,11 @@ export const DICT = {
     openWalletsTab: "Buka tab Wallet",
     touchInspectHint: "Ketuk atau geser grafik untuk detail",
     clearInspect: "Terbaru",
+    tradeFillsLabel: "Eksekusi",
+    tradeVolumeLabel: "Volume",
+    tradeMakerRatio: "Maker",
+    tradeClosedPnlLabel: "Closed PnL",
+    tradeVolShort: "Vol",
   },
 } as const
 
