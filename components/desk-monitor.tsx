@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState, type ReactNode } from "react"
-import { ArrowDown, ArrowUp, ChevronDown, Copy, Filter, ListFilter, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, ChevronDown, Copy, Filter, ListFilter, Loader2, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import {
@@ -20,7 +20,7 @@ import { BottomSheet, SheetClose } from "./sheet"
 import { RemoveWalletModal, WalletFormModal } from "./wallet-dialog"
 
 export type MonitorTab = "positions" | "arbitrage" | "trades" | "accounts"
-type TradeWindow = 7 | 30 | 90
+export type TradeWindow = 7 | 30 | 90 | "all"
 
 const fmtUsd = (n: number, signed = false, hidden = false) => {
   if (hidden) return "$••••"
@@ -48,6 +48,9 @@ export function DeskMonitor({
   positions,
   arbitrage,
   trades,
+  tradeWindow,
+  onTradeWindowChange,
+  lifetimeLoading,
   accounts,
   configuredWallets,
   isCustomWallets,
@@ -63,6 +66,9 @@ export function DeskMonitor({
   positions: PositionRow[]
   arbitrage: ArbitrageRow[]
   trades: TradeRow[]
+  tradeWindow: TradeWindow
+  onTradeWindowChange: (w: TradeWindow) => void
+  lifetimeLoading: boolean
   accounts: AccountSummary[]
   configuredWallets: AccountConfig[]
   isCustomWallets: boolean
@@ -78,7 +84,6 @@ export function DeskMonitor({
   const [roleFilter, setRoleFilter] = useState<"all" | "MAKER" | "TAKER">("all")
   const [tradeTypeFilter, setTradeTypeFilter] = useState<"all" | "CLOSED" | "OPEN">("all")
   const [arbFeeMode, setArbFeeMode] = useState<"TAKER" | "MAKER">("TAKER")
-  const [tradeWindow, setTradeWindow] = useState<TradeWindow>(90)
   const [tradeLimit, setTradeLimit] = useState(50)
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc")
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -96,9 +101,9 @@ export function DeskMonitor({
   }, [arbitrage, signalFilter, sortDir])
 
   const filteredTrades = useMemo(() => {
-    const cutoff = generatedAt - tradeWindow * 86400 * 1000
+    const cutoff = tradeWindow === "all" ? 0 : generatedAt - tradeWindow * 86400 * 1000
     const out = trades.filter((tr) => {
-      if (tr.timestamp < cutoff) return false
+      if (cutoff > 0 && tr.timestamp < cutoff) return false
       if (sideFilter !== "all") {
         const wantSide = sideFilter === "LONG" ? "BUY" : "SELL"
         if (tr.side !== wantSide) return false
@@ -169,7 +174,7 @@ export function DeskMonitor({
     setSignalFilter("all")
     setRoleFilter("all")
     setTradeTypeFilter("all")
-    setTradeWindow(90)
+    onTradeWindowChange(90)
     setTradeLimit(50)
     onReset()
   }
@@ -251,21 +256,22 @@ export function DeskMonitor({
                       <div className="flex flex-col gap-2">
                         <p className="text-xs font-normal text-(--as-subtle)">{t.filterWindow}</p>
                         <div className="flex flex-wrap gap-2">
-                          {([7, 30, 90] as const).map((d) => (
+                          {([7, 30, 90, "all"] as const).map((d) => (
                             <button
                               key={d}
                               type="button"
                               onClick={() => {
-                                setTradeWindow(d)
+                                onTradeWindowChange(d)
                                 setTradeLimit(50)
                               }}
                               className={cn(
                                 controlClass,
-                                "h-10 px-3",
+                                "h-10 gap-1.5 px-3",
                                 tradeWindow === d && "bg-(--as-nav-active) text-(--as-ink) ring-1 ring-(--as-accent-fg)"
                               )}
                             >
-                              {d}D
+                              {d === "all" && lifetimeLoading && <Loader2 className="size-3.5 animate-spin" />}
+                              <span>{d === "all" ? t.windowAll : `${d}D`}</span>
                             </button>
                           ))}
                         </div>
@@ -445,20 +451,21 @@ export function DeskMonitor({
         <div className="flex flex-wrap items-center gap-2 max-md:hidden">
           {activeTab === "trades" && (
             <div className="inline-flex h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control)">
-              {([7, 30, 90] as const).map((d) => (
+              {([7, 30, 90, "all"] as const).map((d) => (
                 <button
                   key={d}
                   type="button"
                   onClick={() => {
-                    setTradeWindow(d)
+                    onTradeWindowChange(d)
                     setTradeLimit(50)
                   }}
                   className={cn(
-                    "as-mono cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                    "as-mono inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                     tradeWindow === d ? "bg-(--as-surface) text-(--as-ink) shadow-xs" : "text-(--as-muted) hover:text-(--as-ink)"
                   )}
                 >
-                  {d}D
+                  {d === "all" && lifetimeLoading && <Loader2 className="size-3 animate-spin" />}
+                  <span>{d === "all" ? t.windowAll : `${d}D`}</span>
                 </button>
               ))}
             </div>
@@ -644,8 +651,11 @@ export function DeskMonitor({
           rows={filteredTrades}
           limit={tradeLimit}
           tradeWindow={tradeWindow}
+          lifetimeLoading={lifetimeLoading}
           onLoadMore={() => setTradeLimit((n) => n + 50)}
-          onShowAll={() => setTradeLimit(filteredTrades.length)}
+          onShowAll={() =>
+            setTradeLimit((n) => (filteredTrades.length > 600 ? Math.min(filteredTrades.length, n + 250) : filteredTrades.length))
+          }
           filtered={filtered}
           onReset={resetAll}
         />
@@ -959,6 +969,7 @@ function TradesView({
   rows,
   limit,
   tradeWindow,
+  lifetimeLoading,
   onLoadMore,
   onShowAll,
   filtered,
@@ -967,13 +978,24 @@ function TradesView({
   rows: TradeRow[]
   limit: number
   tradeWindow: TradeWindow
+  lifetimeLoading: boolean
   onLoadMore: () => void
   onShowAll: () => void
   filtered: boolean
   onReset: () => void
 }) {
   const { t } = useLocale()
-  if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
+  if (rows.length === 0) {
+    if (lifetimeLoading && tradeWindow === "all") {
+      return (
+        <div className="flex items-center justify-center gap-2 py-12 text-xs text-(--as-muted)">
+          <Loader2 className="size-4 animate-spin" />
+          <span>{t.loadingLifetime}</span>
+        </div>
+      )
+    }
+    return <EmptyState filtered={filtered} onReset={onReset} />
+  }
 
   const visible = rows.slice(0, limit)
   const hasMore = visible.length < rows.length
@@ -1119,16 +1141,24 @@ function TradesView({
         </Table>
       </div>
 
-      {/* 90-Day Pagination Bar */}
+      {/* Pagination Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--as-line) pt-4">
-        <span className="as-mono text-xs text-(--as-subtle)">{t.showingOf(visible.length, rows.length, tradeWindow)}</span>
+        <div className="flex items-center gap-2">
+          <span className="as-mono text-xs text-(--as-subtle)">{t.showingOf(visible.length, rows.length, tradeWindow)}</span>
+          {lifetimeLoading && tradeWindow === "all" && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-(--as-muted)">
+              <Loader2 className="size-3.5 animate-spin" />
+              <span>{t.loadingLifetime}</span>
+            </span>
+          )}
+        </div>
         {hasMore && (
           <div className="flex items-center gap-2">
             <button type="button" onClick={onLoadMore} className={controlClass}>
               {t.showMore}
             </button>
             <button type="button" onClick={onShowAll} className={controlClass}>
-              {t.showAll}
+              {rows.length > 600 ? t.showMoreBatch(Math.min(250, rows.length - visible.length)) : t.showAll}
             </button>
           </div>
         )}

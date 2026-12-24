@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { BREAKPOINTS, useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
-import type { AccountConfig, DashboardPayload, VenueId } from "@/lib/types"
+import type { AccountConfig, DashboardPayload, TradeRow, VenueId } from "@/lib/types"
 import { applyLiveQuotesToPayload, startDirectVenueQuotes, syncCalendarToday, type LiveQuoteMap } from "@/lib/live-quotes"
 import { MONITORED_ACCOUNTS } from "@/lib/venues"
 import { useLocale } from "./providers"
@@ -13,7 +13,7 @@ import { Sidebar, type NavSection } from "./sidebar"
 import { TopBar } from "./top-bar"
 import { Overview } from "./overview"
 import { PnlReport } from "./pnl-report"
-import { DeskMonitor, type MonitorTab } from "./desk-monitor"
+import { DeskMonitor, type MonitorTab, type TradeWindow } from "./desk-monitor"
 import { SettingsDialog } from "./settings-dialog"
 
 const EMPTY_PAYLOAD: DashboardPayload = {
@@ -66,6 +66,48 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   const [activeTab, setActiveTab] = useState<MonitorTab>("positions")
   const [selectedVenue, setSelectedVenue] = useState<VenueId | "all">("all")
   const [query, setQuery] = useState("")
+  const [tradeWindow, setTradeWindow] = useState<TradeWindow>(90)
+  const [lifetimeTrades, setLifetimeTrades] = useState<TradeRow[] | null>(null)
+  const [lifetimeLoading, setLifetimeLoading] = useState(false)
+  const lifetimeEpochRef = useRef(0)
+
+  const loadLifetimeTrades = useCallback(async () => {
+    const reqEpoch = ++lifetimeEpochRef.current
+    const walletEpoch = syncEpochRef.current
+    setLifetimeLoading(true)
+    try {
+      const res = await fetch("/api/trades", { cache: "no-store" })
+      if (res.status === 401) {
+        router.replace("/login")
+        router.refresh()
+        return
+      }
+      if (!res.ok) {
+        toast.error("Failed to load lifetime trade history")
+        return
+      }
+      const json = (await res.json()) as { trades?: TradeRow[] }
+      if (reqEpoch === lifetimeEpochRef.current && walletEpoch === syncEpochRef.current && Array.isArray(json.trades)) {
+        setLifetimeTrades(json.trades)
+      }
+    } catch {
+      toast.error("Network error while loading lifetime trades")
+    } finally {
+      if (reqEpoch === lifetimeEpochRef.current) {
+        setLifetimeLoading(false)
+      }
+    }
+  }, [router])
+
+  const handleTradeWindowChange = useCallback(
+    (next: TradeWindow) => {
+      setTradeWindow(next)
+      if (next === "all" && lifetimeTrades === null && !lifetimeLoading) {
+        void loadLifetimeTrades()
+      }
+    },
+    [lifetimeTrades, lifetimeLoading, loadLifetimeTrades]
+  )
 
   const toggleSidebar = useCallback(
     (fromKeyboard = false) => {
@@ -250,13 +292,25 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     })
   }, [data.arbitrage, selectedVenue, q])
 
+  const allTrades = useMemo(() => {
+    if (!lifetimeTrades) return data.trades
+    const seen = new Set<string>()
+    const merged: TradeRow[] = []
+    for (const tr of [...data.trades, ...lifetimeTrades]) {
+      if (seen.has(tr.id)) continue
+      seen.add(tr.id)
+      merged.push(tr)
+    }
+    return merged.sort((a, b) => b.timestamp - a.timestamp)
+  }, [data.trades, lifetimeTrades])
+
   const filteredTrades = useMemo(() => {
-    return data.trades.filter((tr) => {
+    return allTrades.filter((tr) => {
       if (selectedVenue !== "all" && tr.venue !== selectedVenue) return false
       if (!q) return true
       return [tr.symbol, tr.venueLabel, tr.address, tr.accountLabel, tr.side, tr.role].join(" ").toLowerCase().includes(q)
     })
-  }, [data.trades, selectedVenue, q])
+  }, [allTrades, selectedVenue, q])
 
   const filteredAccounts = useMemo(() => {
     return data.accounts.filter((a) => {
@@ -299,8 +353,12 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
         a.signal,
       ])
     } else if (activeTab === "trades") {
+      const exportTrades =
+        tradeWindow === "all"
+          ? filteredTrades
+          : filteredTrades.filter((tr) => tr.timestamp >= data.generatedAt - tradeWindow * 86400 * 1000)
       header = ["Timestamp", "Venue", "Account", "Symbol", "Side", "Role", "Size", "Price", "Notional", "Closed PnL"]
-      lines = filteredTrades.map((tr) => [
+      lines = exportTrades.map((tr) => [
         new Date(tr.timestamp).toISOString(),
         tr.venueLabel,
         tr.address,
@@ -343,31 +401,39 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     toast.success(t.exportedRows(lines.length), { description: filename })
   }
 
-  const handleWalletsChanged = useCallback((wallets: AccountConfig[], isCustom: boolean) => {
-    syncEpochRef.current++
-    const byId = new Map(wallets.map((w) => [w.id, w]))
-    const byKey = new Map(wallets.map((w) => [`${w.venue}:${w.address.toLowerCase()}`, w]))
-    setData((prev) => ({
-      ...prev,
-      configuredWallets: wallets,
-      isCustomWallets: isCustom,
-      accounts: prev.accounts
-        .map((a) => {
-          const match = (a.configId ? byId.get(a.configId) : undefined) ?? byKey.get(`${a.venue}:${a.address.toLowerCase()}`)
-          if (!match) return null
-          const subMatch = a.label.match(/ (#\d+)$/)
-          return {
-            ...a,
-            configId: match.id,
-            venueLabel: match.venueLabel,
-            label: subMatch ? `${match.label}${subMatch[1]}` : match.label,
-            color: match.color,
-          }
-        })
-        .filter((a): a is NonNullable<typeof a> => a !== null),
-    }))
-    triggerFullSyncRef.current?.()
-  }, [])
+  const handleWalletsChanged = useCallback(
+    (wallets: AccountConfig[], isCustom: boolean) => {
+      syncEpochRef.current++
+      lifetimeEpochRef.current++
+      setLifetimeTrades(null)
+      const byId = new Map(wallets.map((w) => [w.id, w]))
+      const byKey = new Map(wallets.map((w) => [`${w.venue}:${w.address.toLowerCase()}`, w]))
+      setData((prev) => ({
+        ...prev,
+        configuredWallets: wallets,
+        isCustomWallets: isCustom,
+        accounts: prev.accounts
+          .map((a) => {
+            const match = (a.configId ? byId.get(a.configId) : undefined) ?? byKey.get(`${a.venue}:${a.address.toLowerCase()}`)
+            if (!match) return null
+            const subMatch = a.label.match(/ (#\d+)$/)
+            return {
+              ...a,
+              configId: match.id,
+              venueLabel: match.venueLabel,
+              label: subMatch ? `${match.label}${subMatch[1]}` : match.label,
+              color: match.color,
+            }
+          })
+          .filter((a): a is NonNullable<typeof a> => a !== null),
+      }))
+      triggerFullSyncRef.current?.()
+      if (tradeWindow === "all") {
+        void loadLifetimeTrades()
+      }
+    },
+    [tradeWindow, loadLifetimeTrades]
+  )
 
   return (
     <div className="assetora flex h-dvh w-full overflow-hidden">
@@ -419,6 +485,9 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             positions={filteredPositions}
             arbitrage={filteredArbitrage}
             trades={filteredTrades}
+            tradeWindow={tradeWindow}
+            onTradeWindowChange={handleTradeWindowChange}
+            lifetimeLoading={lifetimeLoading}
             accounts={filteredAccounts}
             configuredWallets={data.configuredWallets ?? MONITORED_ACCOUNTS}
             isCustomWallets={Boolean(data.isCustomWallets)}

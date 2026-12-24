@@ -63,6 +63,8 @@ let txflowCtxCache: {
   at: number
   legs: ArbitrageLeg[]
 } | null = null
+const lifetimeTradesCache = new Map<string, { at: number; trades: TradeRow[] }>()
+const inflightLifetimeMap = new Map<string, Promise<TradeRow[]>>()
 
 function mergeTradesById(recent: TradeRow[], historical: TradeRow[]): TradeRow[] {
   const seen = new Set<string>()
@@ -1829,4 +1831,203 @@ async function buildDashboardPayloadInner(
     dailyCalendar,
     alerts,
   }
+}
+
+export async function fetchLifetimeTrades(accounts?: AccountConfig[]): Promise<TradeRow[]> {
+  const activeConfigs = accounts ?? MONITORED_ACCOUNTS
+  const accountsSig = activeConfigs
+    .map((a) => `${a.venue}:${a.address.toLowerCase()}:${a.label}`)
+    .sort()
+    .join("|")
+
+  const cached = lifetimeTradesCache.get(accountsSig)
+  if (cached && Date.now() - cached.at < 2_500) {
+    return cached.trades
+  }
+
+  const inflight = inflightLifetimeMap.get(accountsSig)
+  if (inflight) return inflight
+
+  const run = async (): Promise<TradeRow[]> => {
+    const isIncremental = Boolean(cached)
+    const lighterMaxPages = isIncremental ? 1 : 60
+    const lighterLimit = isIncremental ? 50 : 100
+
+    async function fetchLighterLifetimeVenue(venue: "lighter-core" | "lighter-rh", baseUrl: string, cfgs: AccountConfig[]) {
+      if (cfgs.length === 0) return [] as TradeRow[]
+      const venueLabel = VENUE_META[venue].label
+      const acctResults = await Promise.allSettled(
+        cfgs.map((cfg) =>
+          fetchJson<{ accounts?: LighterAccountRaw[] }>(
+            `${baseUrl}/api/v1/account?by=l1_address&value=${cfg.address}&active_only=true`
+          ).then((r) => ({ cfg, list: r.data.accounts ?? [] }))
+        )
+      )
+      const tasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw }> = []
+      for (const r of acctResults) {
+        if (r.status !== "fulfilled") continue
+        r.value.list.forEach((raw, subIdx) => {
+          const col = num(raw.collateral)
+          const activePos = (raw.positions ?? []).filter((p) => Math.abs(num(p.position)) > 0)
+          if (subIdx > 0 && col < 0.01 && activePos.length === 0) return
+          tasks.push({ cfg: r.value.cfg, raw })
+        })
+      }
+
+      const out: TradeRow[] = []
+      await Promise.allSettled(
+        tasks.map(async ({ cfg, raw }) => {
+          let cursor = ""
+          let pages = 0
+          while (pages < lighterMaxPages) {
+            const qs = new URLSearchParams({
+              account_index: String(raw.index),
+              sort_by: "timestamp",
+              sort_dir: "desc",
+              limit: String(lighterLimit),
+            })
+            if (cursor) qs.set("cursor", cursor)
+            const { data } = await fetchJson<{ trades?: LighterTradeRaw[]; next_cursor?: string }>(
+              `${baseUrl}/api/v1/trades?${qs.toString()}`
+            )
+            const rows = data.trades ?? []
+            pages++
+            for (const t of rows) {
+              const tsMs = t.timestamp > 1e12 ? t.timestamp : t.timestamp * 1000
+              const isBid = t.bid_account_id === raw.index
+              const side: "BUY" | "SELL" = isBid ? "BUY" : "SELL"
+              const isMaker = (isBid && !t.is_maker_ask) || (!isBid && !!t.is_maker_ask)
+              const closedRaw = isBid ? t.bid_account_pnl : t.ask_account_pnl
+              const price = num(t.price)
+              const size = num(t.size)
+              out.push({
+                id: `${venue}-${t.trade_id_str ?? t.trade_id}`,
+                venue,
+                venueLabel,
+                address: cfg.address,
+                accountLabel: cfg.label,
+                symbol: normalizeSymbol(t.market_symbol),
+                marketKind: t.market_kind ?? "perps",
+                side,
+                size,
+                price,
+                notional: num(t.usd_amount, size * price),
+                fee: 0,
+                closedPnl: closedRaw !== undefined ? num(closedRaw) : null,
+                role: isMaker ? "MAKER" : "TAKER",
+                timestamp: tsMs,
+                txHash: t.tx_hash,
+              })
+            }
+            if (!data.next_cursor || rows.length < lighterLimit) break
+            cursor = data.next_cursor
+          }
+        })
+      )
+      return out
+    }
+
+    async function fetchArcusLifetime(cfgs: AccountConfig[]) {
+      if (cfgs.length === 0) return [] as TradeRow[]
+      const venue: VenueId = "arcus"
+      const venueLabel = VENUE_META[venue].label
+      const out: TradeRow[] = []
+      const limit = isIncremental ? 50 : 500
+      const fromUs = isIncremental ? (Date.now() - 14 * 86400 * 1000) * 1000 : 1_700_000_000_000_000
+      await Promise.allSettled(
+        cfgs.map(async (cfg) => {
+          const { data } = await fetchJson<{ fills?: ArcusFillRaw[] }>(
+            `https://api.arcus.xyz/v1/fills?address=${cfg.address}&from=${fromUs}&limit=${limit}`
+          )
+          for (const f of data.fills ?? []) {
+            const price = num(f.price)
+            const size = num(f.size)
+            const tsMs = f.createdAt > 1e14 ? Math.floor(f.createdAt / 1000) : f.createdAt
+            out.push({
+              id: `arcus-${f.tradeId ?? tsMs}`,
+              venue,
+              venueLabel,
+              address: cfg.address,
+              accountLabel: cfg.label,
+              symbol: normalizeSymbol(f.marketDisplayName ?? "UNKNOWN"),
+              marketKind: "perps",
+              side: f.side?.toUpperCase() === "BUY" ? "BUY" : "SELL",
+              size,
+              price,
+              notional: size * price,
+              fee: num(f.fee),
+              closedPnl: f.closedPnl !== undefined ? num(f.closedPnl) : null,
+              role: f.role?.toUpperCase() === "MAKER" ? "MAKER" : "TAKER",
+              timestamp: tsMs,
+            })
+          }
+        })
+      )
+      return out
+    }
+
+    async function fetchTxFlowLifetime(cfgs: AccountConfig[]) {
+      if (cfgs.length === 0) return [] as TradeRow[]
+      const venue: VenueId = "txflow"
+      const venueLabel = VENUE_META[venue].label
+      const out: TradeRow[] = []
+      await Promise.allSettled(
+        cfgs.map(async (cfg) => {
+          const { data } = await txflowPost<{ data?: { data?: TxFlowFill[] } | TxFlowFill[] }>({
+            type: "userFills",
+            user: cfg.address,
+          })
+          const raw = data.data
+          const fills = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : []
+          for (const f of fills) {
+            const price = num(f.px)
+            const size = num(f.sz)
+            out.push({
+              id: `txflow-${f.tid ?? `${f.time}-${f.coin}`}`,
+              venue,
+              venueLabel,
+              address: cfg.address,
+              accountLabel: cfg.label,
+              symbol: normalizeSymbol(f.symbol ?? f.coin),
+              marketKind: "perps",
+              side: f.side === "B" || f.dir?.toLowerCase() === "buy" ? "BUY" : "SELL",
+              size,
+              price,
+              notional: size * price,
+              fee: num(f.fee),
+              closedPnl: f.closedPnl !== undefined ? num(f.closedPnl) : null,
+              role: f.tradeSide?.toUpperCase() === "MAKER" ? "MAKER" : "TAKER",
+              timestamp: f.time,
+              txHash: f.hash,
+            })
+          }
+        })
+      )
+      return out
+    }
+
+    const coreCfgs = activeConfigs.filter((a) => a.venue === "lighter-core")
+    const rhCfgs = activeConfigs.filter((a) => a.venue === "lighter-rh")
+    const arcusCfgs = activeConfigs.filter((a) => a.venue === "arcus")
+    const txflowCfgs = activeConfigs.filter((a) => a.venue === "txflow")
+
+    const [coreT, rhT, arcusT, txflowT] = await Promise.all([
+      fetchLighterLifetimeVenue("lighter-core", "https://mainnet.zklighter.elliot.ai", coreCfgs),
+      fetchLighterLifetimeVenue("lighter-rh", "https://api.rh.lighter.xyz", rhCfgs),
+      fetchArcusLifetime(arcusCfgs),
+      fetchTxFlowLifetime(txflowCfgs),
+    ])
+
+    const fresh = [...coreT, ...rhT, ...arcusT, ...txflowT]
+    const merged = cached ? mergeTradesById(fresh, cached.trades) : mergeTradesById(fresh, [])
+    merged.sort((a, b) => b.timestamp - a.timestamp)
+    lifetimeTradesCache.set(accountsSig, { at: Date.now(), trades: merged })
+    return merged
+  }
+
+  const promise = run().finally(() => {
+    inflightLifetimeMap.delete(accountsSig)
+  })
+  inflightLifetimeMap.set(accountsSig, promise)
+  return promise
 }
