@@ -6,7 +6,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' https://mainnet.zklighter.elliot.ai wss://mainnet.zklighter.elliot.ai https://api.rh.lighter.xyz https://api.arcus.xyz https://rpc.txflow.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

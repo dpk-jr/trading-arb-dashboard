@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { BREAKPOINTS, useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 import type { AccountConfig, DashboardPayload, VenueId } from "@/lib/types"
+import { applyLiveQuotesToPayload, startDirectVenueQuotes, type LiveQuoteMap } from "@/lib/live-quotes"
 import { MONITORED_ACCOUNTS } from "@/lib/venues"
 import { useLocale } from "./providers"
 import { Sidebar, type NavSection } from "./sidebar"
@@ -57,6 +58,8 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   const hasPositionsRef = useRef((initialData?.positions.length ?? 0) > 0)
   const triggerFullSyncRef = useRef<(() => void) | null>(null)
   const syncEpochRef = useRef(0)
+  const latestQuotesRef = useRef<LiveQuoteMap | null>(null)
+  const txflowUniverseRef = useRef<Array<{ symbol: string; index: number }>>(initialData?.txflowUniverse ?? [])
 
   const [activeNav, setActiveNav] = useState<NavSection>("overview")
   const [activeTab, setActiveTab] = useState<MonitorTab>("positions")
@@ -86,7 +89,19 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     }
   }, [router])
 
-  // Adaptive live sync: 2.5s when open positions exist, 12s when flat to save Vercel & API quota
+  // Layer 1: Direct browser WebSocket (Lighter Core) + 350ms CORS quote loop across all 4 venues
+  useEffect(() => {
+    const stop = startDirectVenueQuotes({
+      getTxFlowUniverse: () => txflowUniverseRef.current,
+      onQuotes: (quotes) => {
+        latestQuotesRef.current = quotes
+        setData((prev) => applyLiveQuotesToPayload(prev, quotes))
+      },
+    })
+    return stop
+  }, [])
+
+  // Layer 2: Tight adaptive account & fill sync (1.0s when open positions exist, 3.0s when flat)
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -102,7 +117,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     const scheduleNext = () => {
       clearTimer()
       if (cancelled || document.visibilityState === "hidden") return
-      const delayMs = hasPositionsRef.current ? 2500 : 12000
+      const delayMs = hasPositionsRef.current ? 1000 : 3000
       timer = setTimeout(() => {
         void runTick(false)
       }, delayMs)
@@ -111,7 +126,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     const runTick = async (forceFull: boolean) => {
       if (cancelled) return
       const myEpoch = syncEpochRef.current
-      const isFull = forceFull || tickCount === 0 || tickCount % 24 === 0
+      const isFull = forceFull || tickCount === 0 || tickCount % 40 === 0
       tickCount++
       try {
         const res = await fetch(isFull ? "/api/dashboard" : "/api/dashboard?mode=live", {
@@ -125,8 +140,14 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
         if (res.ok && !cancelled && myEpoch === syncEpochRef.current) {
           const incoming = (await res.json()) as DashboardPayload
           hasPositionsRef.current = incoming.positions.length > 0
+          if (incoming.txflowUniverse && incoming.txflowUniverse.length > 0) {
+            txflowUniverseRef.current = incoming.txflowUniverse
+          }
+          const applyQuotes = (snap: DashboardPayload) =>
+            latestQuotesRef.current ? applyLiveQuotesToPayload(snap, latestQuotesRef.current) : snap
+
           if (isFull) {
-            setData(incoming)
+            setData(applyQuotes(incoming))
           } else {
             setData((prev) => {
               const seen = new Set<string>()
@@ -136,12 +157,13 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
                 return true
               })
               mergedTrades.sort((a, b) => b.timestamp - a.timestamp)
-              return {
+              return applyQuotes({
                 ...incoming,
                 trades: mergedTrades,
                 dailyCalendar: prev.dailyCalendar.length > 0 ? prev.dailyCalendar : incoming.dailyCalendar,
                 venuePnlSeries: incoming.venuePnlSeries ?? prev.venuePnlSeries,
-              }
+                txflowUniverse: incoming.txflowUniverse ?? prev.txflowUniverse,
+              })
             })
           }
         }

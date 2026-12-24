@@ -12,6 +12,7 @@ import type {
   VenueHealth,
   VenueId,
 } from "./types"
+import { computeArbitrage, normalizeSymbol } from "./arbitrage"
 import { MONITORED_ACCOUNTS, VENUE_META } from "./venues"
 
 const TIMEOUT_MS = 6000
@@ -25,7 +26,9 @@ const lighterPnlCache = new Map<
   }
 >()
 const lighterTradesCache = new Map<string, TradeRow[]>()
+const lastLighterTradesFetchAt = new Map<string, number>()
 const lighterRealizedCache = new Map<string, number>()
+const lighterFundingCache = new Map<VenueId, { at: number; map: Map<string, number> }>()
 const lighterMarketsCache = new Map<
   VenueId,
   {
@@ -115,13 +118,6 @@ const num = (v: unknown, fallback = 0): number => {
   const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN
   return Number.isFinite(n) ? n : fallback
 }
-
-const normalizeSymbol = (raw: string): string =>
-  raw
-    .toUpperCase()
-    .replace(/-(USDC|USDT|USD|PERP)$/i, "")
-    .replace(/\/(USDC|USDT|USD)$/i, "")
-    .trim()
 
 const formatDayLabel = (ms: number) => {
   const d = new Date(ms)
@@ -234,7 +230,9 @@ async function fetchLighterVenue(
   const errors: string[] = []
   const nowStart = Date.now()
   const cachedMarkets = lighterMarketsCache.get(venue)
-  const reuseMarkets = fast && cachedMarkets && nowStart - cachedMarkets.at < 6_000
+  const cachedFunding = lighterFundingCache.get(venue)
+  const reuseMarkets = fast && cachedMarkets && nowStart - cachedMarkets.at < 250
+  const reuseFunding = Boolean(cachedFunding && nowStart - cachedFunding.at < 30_000)
 
   const [obRes, frRes, ...acctResults] = await Promise.all([
     reuseMarkets
@@ -243,7 +241,7 @@ async function fetchLighterVenue(
           (value) => ({ status: "fulfilled" as const, value }),
           (reason) => ({ status: "rejected" as const, reason })
         ),
-    reuseMarkets
+    reuseFunding
       ? Promise.resolve({ status: "cached" as const })
       : fetchJson<{ funding_rates?: LighterFundingRate[] }>(`${baseUrl}/api/v1/funding-rates`).then(
           (value) => ({ status: "fulfilled" as const, value }),
@@ -260,7 +258,7 @@ async function fetchLighterVenue(
   ])
 
   let markMap = new Map<string, LighterOrderBookDetail>()
-  const fundingMap = new Map<string, number>()
+  let fundingMap = cachedFunding ? new Map(cachedFunding.map) : new Map<string, number>()
 
   if (reuseMarkets && cachedMarkets) {
     markMap = cachedMarkets.markMap
@@ -277,11 +275,13 @@ async function fetchLighterVenue(
     }
 
     if (frRes.status === "fulfilled") {
+      fundingMap = new Map<string, number>()
       for (const f of frRes.value.data.funding_rates ?? []) {
         if (f.exchange === "lighter") {
           fundingMap.set(normalizeSymbol(f.symbol), num(f.rate))
         }
       }
+      lighterFundingCache.set(venue, { at: Date.now(), map: fundingMap })
     }
 
     if (obRes.status === "fulfilled") {
@@ -471,16 +471,22 @@ async function fetchLighterVenue(
   }
 
   if (useFastCache) {
-    await Promise.allSettled(
-      subaccountTasks.map(({ cfg, raw }) => {
-        const acct = accounts.find((a) => a.accountIndex === raw.index && a.address === cfg.address)
-        const cachedRealized = lighterRealizedCache.get(`${venue}-${cfg.address}-${raw.index}`)
-        if (acct && acct.realizedPnl === 0 && cachedRealized !== undefined) {
-          acct.realizedPnl = cachedRealized
-        }
-        return fetchLighterTrades(cfg, raw.index, 1, 25)
-      })
-    )
+    const needRecentTrades =
+      !lighterTradesCache.has(venueCacheKey) ||
+      now - (lastLighterTradesFetchAt.get(venueCacheKey) ?? 0) >= 4_000
+    for (const { cfg, raw } of subaccountTasks) {
+      const acct = accounts.find((a) => a.accountIndex === raw.index && a.address === cfg.address)
+      const cachedRealized = lighterRealizedCache.get(`${venue}-${cfg.address}-${raw.index}`)
+      if (acct && acct.realizedPnl === 0 && cachedRealized !== undefined) {
+        acct.realizedPnl = cachedRealized
+      }
+    }
+    if (needRecentTrades && subaccountTasks.length > 0) {
+      await Promise.allSettled(
+        subaccountTasks.map(({ cfg, raw }) => fetchLighterTrades(cfg, raw.index, 1, 25))
+      )
+      lastLighterTradesFetchAt.set(venueCacheKey, Date.now())
+    }
     const cachedPnl = lighterPnlCache.get(venueCacheKey)
     if (cachedPnl) {
       perAccountDailyMaps = cachedPnl.daily
@@ -489,6 +495,9 @@ async function fetchLighterVenue(
     const prevTrades = lighterTradesCache.get(venueCacheKey)
     if (prevTrades) {
       trades = mergeTradesById(trades, prevTrades)
+    }
+    if (needRecentTrades && trades.length > 0) {
+      lighterTradesCache.set(venueCacheKey, trades)
     }
   } else {
     await Promise.allSettled(
@@ -556,6 +565,7 @@ async function fetchLighterVenue(
     }
     if (trades.length > 0) {
       lighterTradesCache.set(venueCacheKey, trades)
+      lastLighterTradesFetchAt.set(venueCacheKey, Date.now())
     }
   }
 
@@ -1256,72 +1266,6 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
   return { health, accounts, positions, trades, perAccountDailyMaps, perAccountHourlyMaps, marketLegs }
 }
 
-/* ------------------------------------------------------------------ Arbitrage Engine */
-
-function computeArbitrage(allLegs: ArbitrageLeg[]): ArbitrageRow[] {
-  const bySymbol = new Map<string, ArbitrageLeg[]>()
-  for (const leg of allLegs) {
-    if (!leg.symbol || leg.markPrice <= 0) continue
-    const list = bySymbol.get(leg.symbol) ?? []
-    if (!list.some((x) => x.venue === leg.venue)) {
-      list.push(leg)
-      bySymbol.set(leg.symbol, list)
-    }
-  }
-
-  const rows: ArbitrageRow[] = []
-  for (const [symbol, rawVenues] of bySymbol.entries()) {
-    if (rawVenues.length < 2) continue
-
-    // Cluster legs within 12% of each other to avoid cross-asset ticker collisions (e.g. QNT crypto vs Quantinuum equity)
-    const sorted = [...rawVenues].sort((a, b) => a.markPrice - b.markPrice)
-    const medianPrice = sorted[Math.floor(sorted.length / 2)].markPrice
-    const venues = sorted.filter((v) => Math.abs(v.markPrice - medianPrice) / medianPrice <= 0.12)
-    if (venues.length < 2) continue
-
-    const longVenue = venues[0]
-    const shortVenue = venues[venues.length - 1]
-
-    const mid = (longVenue.markPrice + shortVenue.markPrice) / 2
-    const priceSpreadPct = mid > 0 ? ((shortVenue.markPrice - longVenue.markPrice) / mid) * 100 : 0
-    const priceSpreadBps = priceSpreadPct * 100
-
-    const sortedByFunding = [...venues].sort((a, b) => a.fundingRate8h - b.fundingRate8h)
-    const fundingLow = sortedByFunding[0]
-    const fundingHigh = sortedByFunding[sortedByFunding.length - 1]
-    const fundingSpread8hPct = (fundingHigh.fundingRate8h - fundingLow.fundingRate8h) * 100
-    const fundingSpreadApr = fundingSpread8hPct * 3 * 365
-
-    const roundTripFeeBps = VENUE_META[longVenue.venue].takerFeeBps + VENUE_META[shortVenue.venue].takerFeeBps
-    const roundTripMakerFeeBps = VENUE_META[longVenue.venue].makerFeeBps + VENUE_META[shortVenue.venue].makerFeeBps
-    const estNetEdgeBps = priceSpreadBps - roundTripFeeBps
-    const estMakerNetEdgeBps = priceSpreadBps - roundTripMakerFeeBps
-
-    let signal: ArbitrageRow["signal"] = "NEUTRAL"
-    if (estNetEdgeBps >= 8 || fundingSpreadApr >= 20) signal = "ACTIONABLE"
-    else if (priceSpreadBps >= 4 || fundingSpreadApr >= 8) signal = "WATCH"
-
-    rows.push({
-      id: `arb-${symbol}`,
-      symbol,
-      longVenue,
-      shortVenue,
-      fundingLongVenue: fundingLow,
-      fundingShortVenue: fundingHigh,
-      venues,
-      priceSpreadPct,
-      priceSpreadBps,
-      fundingSpread8hPct,
-      fundingSpreadApr,
-      estNetEdgeBps,
-      estMakerNetEdgeBps,
-      signal,
-    })
-  }
-
-  return rows.sort((a, b) => b.priceSpreadBps + b.fundingSpreadApr * 0.4 - (a.priceSpreadBps + a.fundingSpreadApr * 0.4))
-}
-
 /* ------------------------------------------------------------------ Time Series Merger */
 
 function mergePnlTimeline(
@@ -1711,11 +1655,17 @@ async function buildDashboardPayloadInner(
     })
   }
 
+  const txflowUniverse = (txflowMetaCache?.universe ?? [])
+    .filter((u) => !u.haltTrading && discovered.has(normalizeSymbol(u.name)))
+    .slice(0, 12)
+    .map((u) => ({ symbol: normalizeSymbol(u.name), index: u.index }))
+
   return {
     generatedAt: Date.now(),
     syncLatencyMs: Date.now() - started,
     configuredWallets: activeConfigs,
     isCustomWallets,
+    txflowUniverse,
     summary: {
       totalEquity,
       totalCollateral,

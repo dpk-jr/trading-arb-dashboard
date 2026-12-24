@@ -145,6 +145,7 @@ export type DashboardPayload = {
   syncLatencyMs?: number
   configuredWallets?: AccountConfig[]
   isCustomWallets?: boolean
+  txflowUniverse?: Array<{ symbol: string; index: number }>
   summary: {
     totalEquity: number
     totalCollateral: number
