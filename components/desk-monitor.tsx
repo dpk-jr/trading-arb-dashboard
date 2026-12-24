@@ -41,6 +41,16 @@ const fmtPrice = (n: number) =>
       ? n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })
       : n.toLocaleString("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 6 })
 
+const compactWalletBadge = (venue: VenueId, accountLabel: string, address: string) => {
+  const clean = accountLabel.trim()
+  if (clean) {
+    // Turn "Core · 0x197A…942F" into "Core · 0x197A" for tight mobile badge fit
+    return clean.replace(/(0x[a-fA-F0-9]{4})…[a-fA-F0-9]{4}/, "$1")
+  }
+  const shortHex = address.length >= 6 ? address.slice(0, 6) : address
+  return `${VENUE_META[venue].shortLabel}${shortHex ? ` · ${shortHex}` : ""}`
+}
+
 export function DeskMonitor({
   generatedAt,
   activeTab,
@@ -88,10 +98,25 @@ export function DeskMonitor({
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc")
   const [sheetOpen, setSheetOpen] = useState(false)
 
+  const walletLabelByKey = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const w of configuredWallets) {
+      map.set(`${w.venue}:${w.address.toLowerCase()}`, w.label)
+    }
+    return map
+  }, [configuredWallets])
+
   const filteredPositions = useMemo(() => {
-    const out = positions.filter((p) => (sideFilter === "all" ? true : p.side === sideFilter))
+    const out = positions
+      .filter((p) => (sideFilter === "all" ? true : p.side === sideFilter))
+      .map((p) => {
+        const custom = walletLabelByKey.get(`${p.venue}:${p.address.toLowerCase()}`)
+        if (!custom) return p
+        const sub = p.accountLabel.match(/ (#\d+)$/)
+        return { ...p, accountLabel: sub ? `${custom}${sub[1]}` : custom }
+      })
     return out.sort((a, b) => (sortDir === "desc" ? b.unrealizedPnl - a.unrealizedPnl : a.unrealizedPnl - b.unrealizedPnl))
-  }, [positions, sideFilter, sortDir])
+  }, [positions, sideFilter, sortDir, walletLabelByKey])
 
   const filteredArb = useMemo(() => {
     const out = arbitrage.filter((a) => (signalFilter === "all" ? true : a.signal === signalFilter))
@@ -102,22 +127,27 @@ export function DeskMonitor({
 
   const filteredTrades = useMemo(() => {
     const cutoff = tradeWindow === "all" ? 0 : generatedAt - tradeWindow * 86400 * 1000
-    const out = trades.filter((tr) => {
-      if (cutoff > 0 && tr.timestamp < cutoff) return false
-      if (sideFilter !== "all") {
-        const wantSide = sideFilter === "LONG" ? "BUY" : "SELL"
-        if (tr.side !== wantSide) return false
-      }
-      if (roleFilter !== "all" && tr.role !== roleFilter) return false
-      if (tradeTypeFilter !== "all") {
-        const isClosed = tr.closedPnl !== null && Math.abs(tr.closedPnl) > 0
-        if (tradeTypeFilter === "CLOSED" && !isClosed) return false
-        if (tradeTypeFilter === "OPEN" && isClosed) return false
-      }
-      return true
-    })
+    const out = trades
+      .filter((tr) => {
+        if (cutoff > 0 && tr.timestamp < cutoff) return false
+        if (sideFilter !== "all") {
+          const wantSide = sideFilter === "LONG" ? "BUY" : "SELL"
+          if (tr.side !== wantSide) return false
+        }
+        if (roleFilter !== "all" && tr.role !== roleFilter) return false
+        if (tradeTypeFilter !== "all") {
+          const isClosed = tr.closedPnl !== null && Math.abs(tr.closedPnl) > 0
+          if (tradeTypeFilter === "CLOSED" && !isClosed) return false
+          if (tradeTypeFilter === "OPEN" && isClosed) return false
+        }
+        return true
+      })
+      .map((tr) => {
+        const custom = walletLabelByKey.get(`${tr.venue}:${tr.address.toLowerCase()}`)
+        return custom ? { ...tr, accountLabel: custom } : tr
+      })
     return out.sort((a, b) => (sortDir === "desc" ? b.timestamp - a.timestamp : a.timestamp - b.timestamp))
-  }, [trades, generatedAt, tradeWindow, sideFilter, roleFilter, tradeTypeFilter, sortDir])
+  }, [trades, generatedAt, tradeWindow, sideFilter, roleFilter, tradeTypeFilter, sortDir, walletLabelByKey])
 
   const filteredAccounts = useMemo(() => {
     return [...accounts].sort((a, b) => (sortDir === "desc" ? b.equity - a.equity : a.equity - b.equity))
@@ -732,12 +762,13 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
           return (
             <li key={p.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <VenueDot venue={p.venue} label={p.venueLabel} />
-                  <span className="font-medium text-(--as-ink)">{p.symbol}</span>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <VenueDot venue={p.venue} label={compactWalletBadge(p.venue, p.accountLabel, p.address)} />
+                  <span className="shrink-0 font-medium text-(--as-ink)">{p.symbol}</span>
                   <SideText side={p.side} />
+                  {p.leverage && <span className="as-mono shrink-0 text-[11px] text-(--as-subtle)">{p.leverage}x</span>}
                 </div>
-                <span className={cn("as-mono font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                <span className={cn("as-mono shrink-0 font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                   {fmtUsd(p.unrealizedPnl, true)}
                 </span>
               </div>
@@ -1023,13 +1054,13 @@ function TradesView({
         {visible.map((tr) => (
           <li key={tr.id} className="flex flex-col gap-1.5 border-b border-(--as-line) py-3 text-sm last:border-b-0">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <VenueDot venue={tr.venue} label={tr.venueLabel} />
-                <span className="font-medium text-(--as-ink)">{tr.symbol}</span>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <VenueDot venue={tr.venue} label={compactWalletBadge(tr.venue, tr.accountLabel, tr.address)} />
+                <span className="shrink-0 font-medium text-(--as-ink)">{tr.symbol}</span>
                 <SideText side={tr.side === "BUY" ? "LONG" : "SHORT"} label={tr.side} />
-                <span className="as-mono text-[11px] text-(--as-subtle)">{tr.role}</span>
+                <span className="as-mono shrink-0 text-[11px] text-(--as-subtle)">{tr.role}</span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {tr.closedPnl !== null && Math.abs(tr.closedPnl) > 0 ? (
                   <span className={cn("as-mono font-medium", tr.closedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
                     {fmtUsd(tr.closedPnl, true)}
@@ -1467,9 +1498,9 @@ function Td({ children, className }: { children: ReactNode; className?: string }
 function VenueDot({ venue, label }: { venue: VenueId; label: string }) {
   const color = VENUE_META[venue].color
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-md bg-(--as-sunken) px-2 py-0.5 text-xs font-normal text-(--as-muted) whitespace-nowrap">
-      <span className="size-1.5 rounded-full" style={{ background: color }} />
-      {label}
+    <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-(--as-sunken) px-2 py-0.5 text-xs font-normal text-(--as-muted) whitespace-nowrap">
+      <span className="size-1.5 shrink-0 rounded-full" style={{ background: color }} />
+      <span className="truncate">{label}</span>
     </span>
   )
 }
