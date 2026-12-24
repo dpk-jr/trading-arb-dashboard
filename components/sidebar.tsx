@@ -92,7 +92,7 @@ export function Sidebar({
       data-mobile-open={mobileOpen || undefined}
       inert={!isDesktop && !mobileOpen}
       className={cn(
-        "group/sb flex h-full shrink-0 flex-col overflow-hidden border-r border-(--as-line) bg-(--as-surface)",
+        "group/sb flex h-full shrink-0 flex-col overflow-clip border-r border-(--as-line) bg-(--as-surface)",
         "w-(--as-sidebar) data-collapsed:w-(--as-sidebar-rail)",
         "fixed inset-y-0 left-0 z-50 -translate-x-full data-mobile-open:translate-x-0",
         "data-mobile-open:shadow-[16px_0_48px_-8px_rgba(0,0,0,0.18)]",

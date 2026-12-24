@@ -70,6 +70,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   const [lifetimeTrades, setLifetimeTrades] = useState<TradeRow[] | null>(null)
   const [lifetimeLoading, setLifetimeLoading] = useState(false)
   const lifetimeEpochRef = useRef(0)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
 
   const loadLifetimeTrades = useCallback(async () => {
     const reqEpoch = ++lifetimeEpochRef.current
@@ -264,13 +265,25 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     return () => window.removeEventListener("keydown", onKey, true)
   }, [toggleSidebar, closeDrawer, mobileOpen])
 
+  useEffect(() => {
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0)
+    }
+  }, [])
+
   const handleNavigate = (nav: NavSection) => {
     setActiveNav(nav)
+    const scroller = scrollContainerRef.current
     if (nav === "positions" || nav === "arbitrage" || nav === "trades" || nav === "accounts") {
       setActiveTab(nav)
-      document.getElementById("desk-monitor")?.scrollIntoView({ behavior: "smooth", block: "start" })
-    } else {
-      document.getElementById("as-overview")?.scrollIntoView({ behavior: "smooth", block: "start" })
+      const target = document.getElementById("desk-monitor")
+      if (scroller && target) {
+        scroller.scrollTo({ top: target.offsetTop, behavior: "smooth" })
+      } else {
+        target?.scrollIntoView({ behavior: "smooth", block: "start" })
+      }
+    } else if (scroller) {
+      scroller.scrollTo({ top: 0, behavior: "smooth" })
     }
   }
 
@@ -436,7 +449,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   )
 
   return (
-    <div className="assetora flex h-dvh w-full overflow-hidden">
+    <div className="assetora fixed inset-0 flex w-full overflow-clip">
       <Sidebar
         collapsed={collapsed && isDesktop}
         instant={instant}
@@ -459,8 +472,8 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
         )}
       />
 
-      <div inert={mobileOpen} className="flex h-full min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
-        <div className="sticky top-0 z-10">
+      <div inert={mobileOpen} className="flex h-full min-w-0 flex-1 flex-col overflow-clip">
+        <div className="relative z-10 shrink-0">
           <TopBar
             data={data}
             query={query}
@@ -471,36 +484,38 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
             onSignOut={handleSignOut}
           />
         </div>
-        <main className="flex flex-1 flex-col">
-          <Overview
-            data={data}
-            selectedVenue={selectedVenue}
-            onJumpSection={handleNavigate}
-          />
-          <PnlReport data={data} selectedVenue={selectedVenue} />
-          <DeskMonitor
-            generatedAt={data.generatedAt}
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            positions={filteredPositions}
-            arbitrage={filteredArbitrage}
-            trades={filteredTrades}
-            tradeWindow={tradeWindow}
-            onTradeWindowChange={handleTradeWindowChange}
-            lifetimeLoading={lifetimeLoading}
-            accounts={filteredAccounts}
-            configuredWallets={data.configuredWallets ?? MONITORED_ACCOUNTS}
-            isCustomWallets={Boolean(data.isCustomWallets)}
-            onWalletsChanged={handleWalletsChanged}
-            selectedVenue={selectedVenue}
-            onSelectVenue={setSelectedVenue}
-            hasQuery={!!query}
-            onReset={() => {
-              setSelectedVenue("all")
-              setQuery("")
-            }}
-          />
-        </main>
+        <div ref={scrollContainerRef} className="relative min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-y-contain">
+          <main className="flex min-h-full flex-col">
+            <Overview
+              data={data}
+              selectedVenue={selectedVenue}
+              onJumpSection={handleNavigate}
+            />
+            <PnlReport data={data} selectedVenue={selectedVenue} />
+            <DeskMonitor
+              generatedAt={data.generatedAt}
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              positions={filteredPositions}
+              arbitrage={filteredArbitrage}
+              trades={filteredTrades}
+              tradeWindow={tradeWindow}
+              onTradeWindowChange={handleTradeWindowChange}
+              lifetimeLoading={lifetimeLoading}
+              accounts={filteredAccounts}
+              configuredWallets={data.configuredWallets ?? MONITORED_ACCOUNTS}
+              isCustomWallets={Boolean(data.isCustomWallets)}
+              onWalletsChanged={handleWalletsChanged}
+              selectedVenue={selectedVenue}
+              onSelectVenue={setSelectedVenue}
+              hasQuery={!!query}
+              onReset={() => {
+                setSelectedVenue("all")
+                setQuery("")
+              }}
+            />
+          </main>
+        </div>
       </div>
 
       <SettingsDialog
