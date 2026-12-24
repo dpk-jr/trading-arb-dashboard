@@ -63,6 +63,10 @@ let txflowCtxCache: {
   at: number
   legs: ArbitrageLeg[]
 } | null = null
+let tradexyzCtxCache: {
+  at: number
+  legs: ArbitrageLeg[]
+} | null = null
 const lifetimeTradesCache = new Map<string, { at: number; trades: TradeRow[] }>()
 const inflightLifetimeMap = new Map<string, Promise<TradeRow[]>>()
 
@@ -1279,6 +1283,368 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
   return { health, accounts, positions, trades, perAccountDailyMaps, perAccountHourlyMaps, marketLegs }
 }
 
+/* --------------------------------------------------------------- Trade[XYZ] */
+
+type HyperliquidClearinghouse = {
+  assetPositions?: Array<{
+    type?: string
+    position?: {
+      coin?: string
+      szi?: string
+      entryPx?: string
+      positionValue?: string
+      unrealizedPnl?: string
+      liquidationPx?: string | null
+      marginUsed?: string
+      leverage?: { type?: string; value?: number } | number
+      cumFunding?: { allTime?: string; sinceOpen?: string }
+    }
+    coin?: string
+    szi?: string
+    entryPx?: string
+    positionValue?: string
+    unrealizedPnl?: string
+    liquidationPx?: string | null
+    leverage?: { type?: string; value?: number } | number
+    cumFunding?: { allTime?: string; sinceOpen?: string }
+  }>
+  marginSummary?: {
+    accountValue?: string
+    totalMarginUsed?: string
+    totalNtlPos?: string
+  }
+  crossMarginSummary?: {
+    accountValue?: string
+    totalMarginUsed?: string
+    totalNtlPos?: string
+  }
+  withdrawable?: string
+}
+
+type HyperliquidFill = {
+  coin: string
+  px: string
+  sz: string
+  side: string
+  time: number
+  dir?: string
+  closedPnl?: string
+  hash?: string
+  fee?: string
+  tid?: number
+  crossed?: boolean
+}
+
+type HyperliquidMetaAndCtxs = [
+  {
+    universe?: Array<{
+      name?: string
+      szDecimals?: number
+      maxLeverage?: number
+      isDelisted?: boolean
+    }>
+  },
+  Array<{
+    funding?: string
+    openInterest?: string
+    prevDayPx?: string
+    dayNtlVlm?: string
+    oraclePx?: string
+    markPx?: string
+    midPx?: string
+  }>,
+]
+
+let tradexyzBackoffUntil = 0
+
+async function hyperliquidInfoPost<T>(body: Record<string, unknown>) {
+  const started = Date.now()
+  const res = await fetch("https://api.hyperliquid.xyz/info", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  })
+  if (res.status === 429) {
+    tradexyzBackoffUntil = Date.now() + 20_000
+    throw new Error("HTTP 429")
+  }
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`)
+  }
+  const data = (await res.json()) as T
+  return { data, latencyMs: Date.now() - started }
+}
+
+async function fetchTradeXyzVenue(configs: AccountConfig[], fast = false) {
+  const venue: VenueId = "tradexyz"
+  const venueLabel = VENUE_META[venue].label
+  const started = Date.now()
+
+  const accounts: AccountSummary[] = []
+  const positions: PositionRow[] = []
+  const trades: TradeRow[] = []
+  const perAccountDailyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
+  const perAccountHourlyMaps: Array<Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>> = []
+  const marketLegs: ArbitrageLeg[] = []
+  const errors: string[] = []
+
+  const now = Date.now()
+  const ctxTtl = fast ? 30_000 : 15_000
+  const hasFreshCtx =
+    tradexyzCtxCache && (now - tradexyzCtxCache.at < ctxTtl || now < tradexyzBackoffUntil)
+
+  const metaCtxPromise: Promise<{ legs: ArbitrageLeg[]; error?: string }> =
+    hasFreshCtx && tradexyzCtxCache
+      ? Promise.resolve({ legs: tradexyzCtxCache.legs })
+      : hyperliquidInfoPost<HyperliquidMetaAndCtxs>({ type: "metaAndAssetCtxs", dex: "xyz" })
+          .then((r) => {
+            const universe = Array.isArray(r.data?.[0]?.universe) ? r.data[0].universe : []
+            const ctxs = Array.isArray(r.data?.[1]) ? r.data[1] : []
+            const out: ArbitrageLeg[] = []
+            for (let i = 0; i < universe.length; i++) {
+              const u = universe[i]
+              const c = ctxs[i]
+              if (!u?.name || u.isDelisted || !c) continue
+              if (!u.name.toLowerCase().startsWith("xyz:")) continue
+              const mark = num(c.markPx, num(c.midPx))
+              if (mark <= 0) continue
+              out.push({
+                venue,
+                venueLabel,
+                symbol: normalizeSymbol(u.name),
+                markPrice: mark,
+                oraclePrice: num(c.oraclePx, mark),
+                fundingRate8h: num(c.funding) * 8,
+                volume24h: num(c.dayNtlVlm),
+              })
+            }
+            if (out.length > 0) {
+              tradexyzCtxCache = { at: Date.now(), legs: out }
+              return { legs: out }
+            }
+            return { legs: tradexyzCtxCache?.legs ?? [] }
+          })
+          .catch((e) => ({
+            legs: tradexyzCtxCache?.legs ?? [],
+            error: tradexyzCtxCache ? undefined : e instanceof Error ? e.message : "Trade[XYZ] market fetch failed",
+          }))
+
+  const [ctxRes, ...acctBundles] = await Promise.all([
+    metaCtxPromise,
+    ...configs.map(async (cfg) => {
+      const [chRes, fillsRes] = await Promise.allSettled([
+        hyperliquidInfoPost<HyperliquidClearinghouse>({ type: "clearinghouseState", user: cfg.address, dex: "xyz" }),
+        hyperliquidInfoPost<HyperliquidFill[]>({ type: "userFills", user: cfg.address }),
+      ])
+      return { cfg, chRes, fillsRes }
+    }),
+  ])
+
+  if (ctxRes.error) {
+    errors.push(ctxRes.error)
+  }
+  for (const leg of ctxRes.legs) {
+    marketLegs.push(leg)
+  }
+
+  const since90d = Date.now() - 90 * 86400 * 1000
+
+  for (const { cfg, chRes, fillsRes } of acctBundles) {
+    let fillsList: HyperliquidFill[] = []
+    if (fillsRes.status === "fulfilled") {
+      const raw = fillsRes.value.data
+      fillsList = (Array.isArray(raw) ? raw : []).filter((f) => String(f.coin ?? "").toLowerCase().startsWith("xyz:"))
+      for (const f of fillsList) {
+        if (f.time < since90d) continue
+        const price = num(f.px)
+        const size = num(f.sz)
+        trades.push({
+          id: `tradexyz-${f.tid ?? `${f.time}-${f.coin}-${f.px}-${f.sz}`}`,
+          venue,
+          venueLabel,
+          address: cfg.address,
+          accountLabel: cfg.label,
+          symbol: normalizeSymbol(f.coin),
+          marketKind: "perps",
+          side: f.side === "B" ? "BUY" : "SELL",
+          size,
+          price,
+          notional: size * price,
+          fee: num(f.fee),
+          closedPnl: f.closedPnl !== undefined ? num(f.closedPnl) : null,
+          role: f.crossed ? "TAKER" : "MAKER",
+          timestamp: f.time,
+          txHash: f.hash,
+        })
+      }
+    }
+
+    const realizedSum = fillsList.reduce((acc, f) => acc + num(f.closedPnl) - num(f.fee), 0)
+
+    if (chRes.status === "fulfilled") {
+      const d = chRes.value.data
+      const equity = num(d?.marginSummary?.accountValue ?? d?.crossMarginSummary?.accountValue)
+      const marginUsed = num(d?.marginSummary?.totalMarginUsed ?? d?.crossMarginSummary?.totalMarginUsed)
+      const avail = num(d?.withdrawable, Math.max(0, equity - marginUsed))
+      const rawPositions = d?.assetPositions ?? []
+
+      let uPnlSum = 0
+      const parsedPos: PositionRow[] = []
+      for (const item of rawPositions) {
+        const p = item.position ?? item
+        const szi = num(p.szi)
+        if (Math.abs(szi) === 0) continue
+        const sym = normalizeSymbol(p.coin ?? "")
+        const entry = num(p.entryPx)
+        const notional = Math.abs(num(p.positionValue))
+        const uPnl = num(p.unrealizedPnl)
+        uPnlSum += uPnl
+        const lev = typeof p.leverage === "number" ? p.leverage : p.leverage?.value ?? null
+        const marginMode =
+          typeof p.leverage === "object" && p.leverage?.type?.toLowerCase() === "isolated" ? "ISOLATED" : "CROSS"
+        const mark = Math.abs(szi) > 0 && notional > 0 ? notional / Math.abs(szi) : entry
+        parsedPos.push({
+          id: `tradexyz-${cfg.id}-${sym}`,
+          venue,
+          venueLabel,
+          address: cfg.address,
+          accountLabel: cfg.label,
+          symbol: sym,
+          side: szi >= 0 ? "LONG" : "SHORT",
+          size: Math.abs(szi),
+          entryPrice: entry,
+          markPrice: mark,
+          notionalValue: notional,
+          unrealizedPnl: uPnl,
+          unrealizedPnlPct: lev && notional > 0 ? (uPnl / (notional / lev)) * 100 : 0,
+          realizedPnl: 0,
+          liquidationPrice: p.liquidationPx ? num(p.liquidationPx) : null,
+          fundingPaid: p.cumFunding?.sinceOpen !== undefined ? num(p.cumFunding.sinceOpen) : 0,
+          leverage: lev,
+          marginMode,
+        })
+      }
+      positions.push(...parsedPos)
+
+      accounts.push({
+        id: cfg.id,
+        configId: cfg.id,
+        venue,
+        venueLabel,
+        address: cfg.address,
+        shortAddress: cfg.shortAddress,
+        label: cfg.label,
+        equity,
+        collateral: equity,
+        availableBalance: avail,
+        marginUsed,
+        unrealizedPnl: uPnlSum,
+        realizedPnl: realizedSum,
+        netDeposits: null,
+        openPositionsCount: parsedPos.length,
+        openOrdersCount: 0,
+        color: cfg.color,
+      })
+
+      const dMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
+      const hMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
+      const sortedFills = [...fillsList].filter((f) => f.time >= since90d).sort((a, b) => a.time - b.time)
+      const eqBase = equity - uPnlSum - realizedSum
+      let cumPnl = 0
+
+      if (sortedFills.length > 0) {
+        const startDay = new Date(since90d).toISOString().slice(0, 10)
+        dMap.set(startDay, {
+          ts: new Date(startDay + "T00:00:00Z").getTime(),
+          rawTs: since90d,
+          pnl: 0,
+          equity: Math.max(0, eqBase),
+          volume: 0,
+        })
+        const weekAgo = now - 168 * 3600 * 1000
+        let preWeekPnl = 0
+        for (const f of sortedFills) {
+          const delta = num(f.closedPnl) - num(f.fee)
+          if (f.time < weekAgo) preWeekPnl += delta
+        }
+        const startHour = new Date(weekAgo).toISOString().slice(0, 13)
+        hMap.set(startHour, {
+          ts: new Date(startHour + ":00:00Z").getTime(),
+          rawTs: weekAgo,
+          pnl: preWeekPnl,
+          equity: Math.max(0, eqBase + preWeekPnl),
+          volume: 0,
+        })
+
+        for (const f of sortedFills) {
+          cumPnl += num(f.closedPnl) - num(f.fee)
+          const vol = num(f.px) * num(f.sz)
+          const dKey = new Date(f.time).toISOString().slice(0, 10)
+          const prevD = dMap.get(dKey)
+          dMap.set(dKey, {
+            ts: new Date(dKey + "T00:00:00Z").getTime(),
+            rawTs: f.time,
+            pnl: cumPnl,
+            equity: Math.max(0, eqBase + cumPnl),
+            volume: (prevD?.volume ?? 0) + vol,
+          })
+
+          if (f.time >= weekAgo) {
+            const hKey = new Date(f.time).toISOString().slice(0, 13)
+            const prevH = hMap.get(hKey)
+            hMap.set(hKey, {
+              ts: new Date(hKey + ":00:00Z").getTime(),
+              rawTs: f.time,
+              pnl: cumPnl,
+              equity: Math.max(0, eqBase + cumPnl),
+              volume: (prevH?.volume ?? 0) + vol,
+            })
+          }
+        }
+      }
+
+      const todayKey = new Date(now).toISOString().slice(0, 10)
+      if (!dMap.has(todayKey)) {
+        dMap.set(todayKey, {
+          ts: new Date(todayKey + "T00:00:00Z").getTime(),
+          rawTs: now,
+          pnl: realizedSum,
+          equity: Math.max(0, equity),
+          volume: 0,
+        })
+      }
+      const curHourKey = new Date(now).toISOString().slice(0, 13)
+      if (!hMap.has(curHourKey)) {
+        hMap.set(curHourKey, {
+          ts: new Date(curHourKey + ":00:00Z").getTime(),
+          rawTs: now,
+          pnl: realizedSum,
+          equity: Math.max(0, equity),
+          volume: 0,
+        })
+      }
+
+      perAccountDailyMaps.push(dMap)
+      perAccountHourlyMaps.push(hMap)
+    } else {
+      errors.push(`${cfg.shortAddress}: ${chRes.reason?.message ?? "error"}`)
+    }
+  }
+
+  const health: VenueHealth = {
+    venue,
+    label: venueLabel,
+    status: errors.length === 0 ? "live" : accounts.length > 0 || marketLegs.length > 0 ? "degraded" : "error",
+    latencyMs: Date.now() - started,
+    accountCount: accounts.length,
+    error: errors.length ? errors.join("; ") : undefined,
+  }
+
+  return { health, accounts, positions, trades, perAccountDailyMaps, perAccountHourlyMaps, marketLegs }
+}
+
 /* ------------------------------------------------------------------ Time Series Merger */
 
 function mergePnlTimeline(
@@ -1575,13 +1941,15 @@ async function buildDashboardPayloadInner(
   const rhAccounts = activeConfigs.filter((a) => a.venue === "lighter-rh")
   const txflowAccounts = activeConfigs.filter((a) => a.venue === "txflow")
   const arcusAccounts = activeConfigs.filter((a) => a.venue === "arcus")
+  const tradexyzAccounts = activeConfigs.filter((a) => a.venue === "tradexyz")
 
-  // Kick off all 4 venues simultaneously in parallel for minimal venue-to-dashboard latency
-  const [coreRes, rhRes, arcusRes, txflowRes] = await Promise.all([
+  // Kick off all venues simultaneously in parallel for minimal venue-to-dashboard latency
+  const [coreRes, rhRes, arcusRes, txflowRes, tradexyzRes] = await Promise.all([
     fetchLighterVenue("lighter-core", "https://mainnet.zklighter.elliot.ai", coreAccounts, useFast),
     fetchLighterVenue("lighter-rh", "https://api.rh.lighter.xyz", rhAccounts, useFast),
     fetchArcusVenue(arcusAccounts, useFast),
     fetchTxFlowVenue(txflowAccounts, cachedOverlapSymbols, useFast),
+    fetchTradeXyzVenue(tradexyzAccounts, useFast),
   ])
 
   if (!useFast) {
@@ -1590,28 +1958,49 @@ async function buildDashboardPayloadInner(
   }
 
   const discovered = new Set<string>(DEFAULT_OVERLAP_SYMBOLS)
-  for (const leg of [...coreRes.marketLegs, ...rhRes.marketLegs, ...arcusRes.marketLegs]) {
+  for (const leg of [...coreRes.marketLegs, ...rhRes.marketLegs, ...arcusRes.marketLegs, ...tradexyzRes.marketLegs]) {
     discovered.add(leg.symbol)
   }
-  for (const pos of [...coreRes.positions, ...rhRes.positions, ...txflowRes.positions, ...arcusRes.positions]) {
+  for (const pos of [
+    ...coreRes.positions,
+    ...rhRes.positions,
+    ...txflowRes.positions,
+    ...arcusRes.positions,
+    ...tradexyzRes.positions,
+  ]) {
     discovered.add(pos.symbol)
   }
   cachedOverlapSymbols = discovered
 
-  const venueHealth = [coreRes.health, rhRes.health, txflowRes.health, arcusRes.health]
-  const accounts = [...coreRes.accounts, ...rhRes.accounts, ...txflowRes.accounts, ...arcusRes.accounts]
-  const positions = [...coreRes.positions, ...rhRes.positions, ...txflowRes.positions, ...arcusRes.positions].sort(
-    (a, b) => b.notionalValue - a.notionalValue
-  )
-  const trades = [...coreRes.trades, ...rhRes.trades, ...txflowRes.trades, ...arcusRes.trades].sort(
-    (a, b) => b.timestamp - a.timestamp
-  )
+  const venueHealth = [coreRes.health, rhRes.health, txflowRes.health, arcusRes.health, tradexyzRes.health]
+  const accounts = [
+    ...coreRes.accounts,
+    ...rhRes.accounts,
+    ...txflowRes.accounts,
+    ...arcusRes.accounts,
+    ...tradexyzRes.accounts,
+  ]
+  const positions = [
+    ...coreRes.positions,
+    ...rhRes.positions,
+    ...txflowRes.positions,
+    ...arcusRes.positions,
+    ...tradexyzRes.positions,
+  ].sort((a, b) => b.notionalValue - a.notionalValue)
+  const trades = [
+    ...coreRes.trades,
+    ...rhRes.trades,
+    ...txflowRes.trades,
+    ...arcusRes.trades,
+    ...tradexyzRes.trades,
+  ].sort((a, b) => b.timestamp - a.timestamp)
 
   const arbitrage = computeArbitrage([
     ...coreRes.marketLegs,
     ...rhRes.marketLegs,
     ...txflowRes.marketLegs,
     ...arcusRes.marketLegs,
+    ...tradexyzRes.marketLegs,
   ])
 
   const totalEquity = accounts.reduce((s, a) => s + a.equity, 0)
@@ -1633,12 +2022,14 @@ async function buildDashboardPayloadInner(
     ...rhRes.perAccountDailyMaps,
     ...arcusRes.perAccountDailyMaps,
     ...txflowRes.perAccountDailyMaps,
+    ...tradexyzRes.perAccountDailyMaps,
   ]
   const hourlyMaps = [
     ...coreRes.perAccountHourlyMaps,
     ...rhRes.perAccountHourlyMaps,
     ...arcusRes.perAccountHourlyMaps,
     ...txflowRes.perAccountHourlyMaps,
+    ...tradexyzRes.perAccountHourlyMaps,
   ]
 
   const getSettledAnchor = (key: string, liveRealized: number, liveEqNoUpnl: number) => {
@@ -1726,6 +2117,15 @@ async function buildDashboardPayloadInner(
       venueNetPnl("arcus"),
       venueRealized("arcus"),
       venueUpnl("arcus")
+    ),
+    tradexyz: buildSeriesSet(
+      "tradexyz",
+      tradexyzRes.perAccountDailyMaps,
+      tradexyzRes.perAccountHourlyMaps,
+      venueEq("tradexyz"),
+      venueNetPnl("tradexyz"),
+      venueRealized("tradexyz"),
+      venueUpnl("tradexyz")
     ),
   }
 
@@ -2006,19 +2406,61 @@ export async function fetchLifetimeTrades(accounts?: AccountConfig[]): Promise<T
       return out
     }
 
+    const fetchTradeXyzLifetime = async (cfgs: AccountConfig[]) => {
+      if (cfgs.length === 0) return [] as TradeRow[]
+      const venue: VenueId = "tradexyz"
+      const venueLabel = VENUE_META[venue].label
+      const out: TradeRow[] = []
+      await Promise.allSettled(
+        cfgs.map(async (cfg) => {
+          const { data: fills } = await hyperliquidInfoPost<HyperliquidFill[]>({
+            type: "userFills",
+            user: cfg.address,
+          })
+          if (!Array.isArray(fills)) return
+          for (const f of fills) {
+            if (!String(f.coin ?? "").toLowerCase().startsWith("xyz:")) continue
+            const price = num(f.px)
+            const size = num(f.sz)
+            out.push({
+              id: `tradexyz-${f.tid ?? `${f.time}-${f.coin}-${f.px}-${f.sz}`}`,
+              venue,
+              venueLabel,
+              address: cfg.address,
+              accountLabel: cfg.label,
+              symbol: normalizeSymbol(f.coin),
+              marketKind: "perps",
+              side: f.side === "B" ? "BUY" : "SELL",
+              size,
+              price,
+              notional: size * price,
+              fee: num(f.fee),
+              closedPnl: f.closedPnl !== undefined ? num(f.closedPnl) : null,
+              role: f.crossed ? "TAKER" : "MAKER",
+              timestamp: f.time,
+              txHash: f.hash,
+            })
+          }
+        })
+      )
+      return out
+    }
+
     const coreCfgs = activeConfigs.filter((a) => a.venue === "lighter-core")
     const rhCfgs = activeConfigs.filter((a) => a.venue === "lighter-rh")
     const arcusCfgs = activeConfigs.filter((a) => a.venue === "arcus")
     const txflowCfgs = activeConfigs.filter((a) => a.venue === "txflow")
+    const tradexyzCfgs = activeConfigs.filter((a) => a.venue === "tradexyz")
 
-    const [coreT, rhT, arcusT, txflowT] = await Promise.all([
+    const [coreT, rhT, arcusT, txflowT, tradexyzT] = await Promise.all([
       fetchLighterLifetimeVenue("lighter-core", "https://mainnet.zklighter.elliot.ai", coreCfgs),
       fetchLighterLifetimeVenue("lighter-rh", "https://api.rh.lighter.xyz", rhCfgs),
       fetchArcusLifetime(arcusCfgs),
       fetchTxFlowLifetime(txflowCfgs),
+      fetchTradeXyzLifetime(tradexyzCfgs),
     ])
 
-    const fresh = [...coreT, ...rhT, ...arcusT, ...txflowT]
+    const fresh = [...coreT, ...rhT, ...arcusT, ...txflowT, ...tradexyzT]
     const merged = cached ? mergeTradesById(fresh, cached.trades) : mergeTradesById(fresh, [])
     merged.sort((a, b) => b.timestamp - a.timestamp)
     lifetimeTradesCache.set(accountsSig, { at: Date.now(), trades: merged })

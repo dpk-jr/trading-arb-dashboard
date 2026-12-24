@@ -48,6 +48,15 @@ export const VENUE_META: Record<
     takerFeeBps: 2.5,
     explorerUrl: "https://arcus.xyz",
   },
+  tradexyz: {
+    id: "tradexyz",
+    label: "Trade[XYZ]",
+    shortLabel: "XYZ",
+    color: "#10B981",
+    makerFeeBps: 1.5,
+    takerFeeBps: 4.5,
+    explorerUrl: "https://app.trade.xyz",
+  },
 }
 
 export const shortAddr = (addr: string) =>

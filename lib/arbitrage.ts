@@ -4,6 +4,7 @@ import { VENUE_META } from "./venues"
 export const normalizeSymbol = (raw: string): string =>
   raw
     .toUpperCase()
+    .replace(/^[A-Z0-9_-]+:/, "")
     .replace(/-(USDC|USDT|USD|PERP)$/i, "")
     .replace(/\/(USDC|USDT|USD)$/i, "")
     .trim()

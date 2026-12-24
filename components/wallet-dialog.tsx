@@ -10,7 +10,7 @@ import { useLocale } from "./providers"
 import { controlClass } from "./primitives"
 import { AdaptiveModal } from "./sheet"
 
-const VENUES: VenueId[] = ["lighter-core", "lighter-rh", "txflow", "arcus"]
+const VENUES: VenueId[] = ["lighter-core", "lighter-rh", "txflow", "arcus", "tradexyz"]
 const ADDR_RE = /^0x[a-fA-F0-9]{40}$/
 
 export function WalletFormModal({

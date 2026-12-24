@@ -1,4 +1,4 @@
-export type VenueId = "lighter-core" | "lighter-rh" | "txflow" | "arcus"
+export type VenueId = "lighter-core" | "lighter-rh" | "txflow" | "arcus" | "tradexyz"
 
 export type Locale = "en" | "id"
 

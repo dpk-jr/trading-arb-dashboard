@@ -18,6 +18,7 @@ function emptyQuoteMap(): LiveQuoteMap {
     "lighter-rh": new Map(),
     txflow: new Map(),
     arcus: new Map(),
+    tradexyz: new Map(),
   }
 }
 
@@ -238,9 +239,14 @@ export function startDirectVenueQuotes({
   let coreWsTimer: ReturnType<typeof setTimeout> | null = null
   let txWs: WebSocket | null = null
   let txWsTimer: ReturnType<typeof setTimeout> | null = null
+  let xyzWs: WebSocket | null = null
+  let xyzWsTimer: ReturnType<typeof setTimeout> | null = null
   let pollTimer: ReturnType<typeof setTimeout> | null = null
   let flushRaf: number | null = null
   let lastCoreWsAt = 0
+  let lastXyzWsAt = Date.now()
+  let lastXyzRestAt = Date.now()
+  let xyzBackoffUntil = 0
 
   const scheduleFlush = () => {
     if (stopped || flushRaf !== null) return
@@ -352,6 +358,62 @@ export function startDirectVenueQuotes({
     }
   }
 
+  const connectXyzWs = () => {
+    if (stopped || document.visibilityState === "hidden") return
+    try {
+      xyzWs = new WebSocket("wss://api.hyperliquid.xyz/ws")
+    } catch {
+      return
+    }
+    xyzWs.onopen = () => {
+      try {
+        xyzWs?.send(JSON.stringify({ method: "subscribe", subscription: { type: "allMids", dex: "xyz" } }))
+      } catch {}
+    }
+    xyzWs.onmessage = (ev) => {
+      if (stopped) return
+      try {
+        const msg = JSON.parse(String(ev.data)) as {
+          channel?: string
+          data?: { mids?: Record<string, string | number> }
+        }
+        const mids = msg.data?.mids
+        if (!mids) return
+        const now = Date.now()
+        let changed = false
+        for (const [rawSym, rawPx] of Object.entries(mids)) {
+          if (!rawSym.toLowerCase().startsWith("xyz:")) continue
+          const sym = normalizeSymbol(rawSym)
+          const mark = num(rawPx)
+          if (!sym || mark <= 0) continue
+          const prev = quotes.tradexyz.get(sym)
+          if (!prev || Math.abs(prev.markPrice - mark) > 1e-12) {
+            changed = true
+          }
+          quotes.tradexyz.set(sym, {
+            markPrice: mark,
+            oraclePrice: prev?.oraclePrice,
+            volume24h: prev?.volume24h,
+            updatedAt: now,
+          })
+        }
+        lastXyzWsAt = now
+        if (changed) scheduleFlush()
+      } catch {}
+    }
+    xyzWs.onclose = () => {
+      xyzWs = null
+      if (!stopped && document.visibilityState === "visible") {
+        xyzWsTimer = setTimeout(connectXyzWs, 2000)
+      }
+    }
+    xyzWs.onerror = () => {
+      try {
+        xyzWs?.close()
+      } catch {}
+    }
+  }
+
   const fetchLighterBooks = async (venue: "lighter-core" | "lighter-rh", url: string) => {
     const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(2000) })
     if (!res.ok) return false
@@ -411,15 +473,61 @@ export function startDirectVenueQuotes({
     return changed
   }
 
+  const fetchTradeXyzBooks = async () => {
+    lastXyzRestAt = Date.now()
+    const res = await fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "metaAndAssetCtxs", dex: "xyz" }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(2500),
+    })
+    if (res.status === 429) {
+      xyzBackoffUntil = Date.now() + 30_000
+      return false
+    }
+    if (!res.ok) return false
+    const json = (await res.json()) as [
+      { universe?: Array<{ name?: string; isDelisted?: boolean }> },
+      Array<{ markPx?: string; oraclePx?: string; midPx?: string; dayNtlVlm?: string }>,
+    ]
+    const universe = Array.isArray(json?.[0]?.universe) ? json[0].universe : []
+    const ctxs = Array.isArray(json?.[1]) ? json[1] : []
+    const now = Date.now()
+    let changed = false
+    for (let i = 0; i < universe.length; i++) {
+      const u = universe[i]
+      const c = ctxs[i]
+      if (!u?.name || u.isDelisted || !c) continue
+      if (!u.name.toLowerCase().startsWith("xyz:")) continue
+      const sym = normalizeSymbol(u.name)
+      const mark = num(c.markPx, num(c.midPx))
+      if (!sym || mark <= 0) continue
+      const oracle = num(c.oraclePx, mark)
+      const vol = num(c.dayNtlVlm)
+      const prev = quotes.tradexyz.get(sym)
+      if (!prev || Math.abs(prev.markPrice - mark) > 1e-12) changed = true
+      quotes.tradexyz.set(sym, { markPrice: mark, oraclePrice: oracle, volume24h: vol, updatedAt: now })
+    }
+    return changed
+  }
+
   const runDirectPoll = async () => {
     if (stopped || document.visibilityState === "hidden") return
-    const needCoreRest = Date.now() - lastCoreWsAt > 1800
+    const now = Date.now()
+    const needCoreRest = now - lastCoreWsAt > 1800
+    const needXyzRest =
+      now >= xyzBackoffUntil &&
+      (now - lastXyzRestAt > 45_000 || (now - lastXyzWsAt > 15_000 && now - lastXyzRestAt > 15_000))
     const tasks: Array<Promise<boolean>> = [
       fetchLighterBooks("lighter-rh", "https://api.rh.lighter.xyz/api/v1/orderBookDetails").catch(() => false),
       fetchArcusBooks().catch(() => false),
     ]
     if (needCoreRest) {
       tasks.push(fetchLighterBooks("lighter-core", "https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails").catch(() => false))
+    }
+    if (needXyzRest) {
+      tasks.push(fetchTradeXyzBooks().catch(() => false))
     }
     const results = await Promise.all(tasks)
     if (!stopped && results.some(Boolean)) {
@@ -446,6 +554,10 @@ export function startDirectVenueQuotes({
         clearTimeout(txWsTimer)
         txWsTimer = null
       }
+      if (xyzWsTimer) {
+        clearTimeout(xyzWsTimer)
+        xyzWsTimer = null
+      }
       try {
         coreWs?.close()
       } catch {}
@@ -454,15 +566,21 @@ export function startDirectVenueQuotes({
         txWs?.close()
       } catch {}
       txWs = null
+      try {
+        xyzWs?.close()
+      } catch {}
+      xyzWs = null
     } else if (!stopped) {
       if (!coreWs) connectCoreWs()
       if (!txWs) connectTxFlowWs()
+      if (!xyzWs) connectXyzWs()
       if (!pollTimer) void runDirectPoll()
     }
   }
 
   connectCoreWs()
   connectTxFlowWs()
+  connectXyzWs()
   void runDirectPoll()
   document.addEventListener("visibilitychange", onVisibility)
 
@@ -472,12 +590,16 @@ export function startDirectVenueQuotes({
     if (pollTimer) clearTimeout(pollTimer)
     if (coreWsTimer) clearTimeout(coreWsTimer)
     if (txWsTimer) clearTimeout(txWsTimer)
+    if (xyzWsTimer) clearTimeout(xyzWsTimer)
     if (flushRaf !== null) window.cancelAnimationFrame(flushRaf)
     try {
       coreWs?.close()
     } catch {}
     try {
       txWs?.close()
+    } catch {}
+    try {
+      xyzWs?.close()
     } catch {}
   }
 }

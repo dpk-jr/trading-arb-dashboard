@@ -6,7 +6,7 @@ import { MONITORED_ACCOUNTS, VENUE_META, shortAddr } from "./venues"
 export const WALLETS_COOKIE_NAME = "arb_wallets"
 export const WALLETS_COOKIE_MAX_AGE = 60 * 60 * 24 * 365 // 1 year
 
-const VALID_VENUES = new Set<VenueId>(["lighter-core", "lighter-rh", "txflow", "arcus"])
+const VALID_VENUES = new Set<VenueId>(["lighter-core", "lighter-rh", "txflow", "arcus", "tradexyz"])
 const ETH_ADDR_RE = /^0x[a-fA-F0-9]{40}$/
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 

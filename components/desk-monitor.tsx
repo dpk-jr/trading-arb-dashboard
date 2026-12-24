@@ -189,6 +189,7 @@ export function DeskMonitor({
     { id: "lighter-rh", label: VENUE_META["lighter-rh"].label },
     { id: "txflow", label: VENUE_META.txflow.label },
     { id: "arcus", label: VENUE_META.arcus.label },
+    { id: "tradexyz", label: VENUE_META.tradexyz.label },
   ]
 
   const filtered =
