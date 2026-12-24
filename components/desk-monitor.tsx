@@ -725,15 +725,6 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
 
   if (rows.length === 0) return <EmptyState filtered={filtered} onReset={onReset} />
 
-  const liqDistancePct = (p: PositionRow): number | null => {
-    if (!p.liquidationPrice || p.markPrice <= 0) return null
-    const raw =
-      p.side === "LONG"
-        ? ((p.markPrice - p.liquidationPrice) / p.markPrice) * 100
-        : ((p.liquidationPrice - p.markPrice) / p.markPrice) * 100
-    return Math.max(0, raw)
-  }
-
   return (
     <div className="flex flex-col gap-4">
       {hedgedGroups.length > 0 && (
@@ -758,111 +749,85 @@ function PositionsView({ rows, filtered, onReset }: { rows: PositionRow[]; filte
       )}
 
       <ul className="-my-2 flex flex-col md:hidden">
-        {rows.map((p) => {
-          const dist = liqDistancePct(p)
-          return (
-            <li key={p.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <VenueDot venue={p.venue} label={compactWalletBadge(p.venue, p.accountLabel, p.address)} />
-                  <span className="shrink-0 font-medium text-(--as-ink)">{p.symbol}</span>
-                  <SideText side={p.side} />
-                  {p.leverage && <span className="as-mono shrink-0 text-[11px] text-(--as-subtle)">{p.leverage}x</span>}
-                </div>
-                <span className={cn("as-mono shrink-0 font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                  {fmtUsd(p.unrealizedPnl, true)}
-                </span>
+        {rows.map((p) => (
+          <li key={p.id} className="flex flex-col gap-2 border-b border-(--as-line) py-3 text-sm last:border-b-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <VenueDot venue={p.venue} label={compactWalletBadge(p.venue, p.accountLabel, p.address)} />
+                <span className="shrink-0 font-medium text-(--as-ink)">{p.symbol}</span>
+                <SideText side={p.side} />
+                {p.leverage && <span className="as-mono shrink-0 text-[11px] text-(--as-subtle)">{p.leverage}x</span>}
               </div>
-              <div className="flex items-center justify-between text-xs text-(--as-muted)">
-                <span className="as-mono">
-                  {p.size.toFixed(4)} ({fmtUsd(p.notionalValue)})
-                </span>
-                <span className="as-mono">
-                  ${fmtPrice(p.entryPrice)} → ${fmtPrice(p.markPrice)}
-                  {dist !== null ? ` · ${dist.toFixed(1)}% ${t.toLiq}` : ""}
-                </span>
-              </div>
-            </li>
-          )
-        })}
+              <span className={cn("as-mono shrink-0 font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                {fmtUsd(p.unrealizedPnl, true)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-xs text-(--as-muted)">
+              <span className="as-mono">
+                {p.size.toFixed(4)} ({fmtUsd(p.notionalValue)})
+              </span>
+              <span className="as-mono">
+                ${fmtPrice(p.entryPrice)} → ${fmtPrice(p.markPrice)}
+              </span>
+            </div>
+          </li>
+        ))}
       </ul>
 
       <div className="max-md:hidden overflow-x-auto">
-        <Table className="min-w-[820px] border-collapse text-sm">
+        <Table className="min-w-[680px] border-collapse text-sm">
           <TableHeader>
             <TableRow className="border-b border-(--as-line) hover:bg-transparent">
               <Th>{t.colAsset}</Th>
               <Th>{t.colSide}</Th>
               <Th>{t.colSize}</Th>
               <Th>{t.colEntryMark}</Th>
-              <Th>{t.colLiq}</Th>
               <Th className="text-right">{t.colUpnl}</Th>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((p) => {
-              const dist = liqDistancePct(p)
-              return (
-                <TableRow key={p.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
-                  <Td>
-                    <div className="flex flex-col gap-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-(--as-ink)">{p.symbol}</span>
-                        <VenueDot venue={p.venue} label={p.venueLabel} />
-                      </div>
-                      <span className="as-mono text-xs text-(--as-subtle)">{p.accountLabel}</span>
-                    </div>
-                  </Td>
-                  <Td>
+            {rows.map((p) => (
+              <TableRow key={p.id} className="border-b border-(--as-line) hover:bg-(--as-sunken)/60">
+                <Td>
+                  <div className="flex flex-col gap-0.5">
                     <div className="flex items-center gap-2">
-                      <SideText side={p.side} />
-                      {p.leverage && <span className="as-mono text-xs text-(--as-subtle)">{p.leverage}x</span>}
+                      <span className="font-medium text-(--as-ink)">{p.symbol}</span>
+                      <VenueDot venue={p.venue} label={p.venueLabel} />
                     </div>
-                  </Td>
-                  <Td className="as-mono">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="font-medium text-(--as-ink)">{p.size.toFixed(4)} {p.symbol}</span>
-                      <span className="text-xs text-(--as-muted)">{fmtUsd(p.notionalValue)}</span>
-                    </div>
-                  </Td>
-                  <Td className="as-mono">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-(--as-ink)">${fmtPrice(p.entryPrice)}</span>
-                      <span className="text-xs text-(--as-subtle)">${fmtPrice(p.markPrice)}</span>
-                    </div>
-                  </Td>
-                  <Td className="as-mono">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-(--as-muted)">{p.liquidationPrice ? `$${fmtPrice(p.liquidationPrice)}` : "—"}</span>
-                      <span
-                        className={cn(
-                          "text-xs",
-                          dist !== null && dist < 5
-                            ? "text-(--as-red)"
-                            : dist !== null && dist < 10
-                              ? "text-[#d97706]"
-                              : "text-(--as-subtle)"
-                        )}
-                      >
-                        {dist !== null ? `${dist.toFixed(1)}% ${t.toLiq} · ` : ""}
-                        {p.marginMode}
-                      </span>
-                    </div>
-                  </Td>
-                  <Td className="as-mono text-right">
-                    <div className="flex flex-col items-end gap-0.5">
-                      <span className={cn("font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                        {fmtUsd(p.unrealizedPnl, true)}
-                      </span>
-                      <span className={cn("text-xs", p.unrealizedPnlPct >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
-                        {p.unrealizedPnlPct >= 0 ? "+" : ""}
-                        {p.unrealizedPnlPct.toFixed(2)}%
-                      </span>
-                    </div>
-                  </Td>
-                </TableRow>
-              )
-            })}
+                    <span className="as-mono text-xs text-(--as-subtle)">{p.accountLabel}</span>
+                  </div>
+                </Td>
+                <Td>
+                  <div className="flex items-center gap-2">
+                    <SideText side={p.side} />
+                    {p.leverage && <span className="as-mono text-xs text-(--as-subtle)">{p.leverage}x</span>}
+                  </div>
+                </Td>
+                <Td className="as-mono">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-medium text-(--as-ink)">{p.size.toFixed(4)} {p.symbol}</span>
+                    <span className="text-xs text-(--as-muted)">{fmtUsd(p.notionalValue)}</span>
+                  </div>
+                </Td>
+                <Td className="as-mono">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-(--as-ink)">${fmtPrice(p.entryPrice)}</span>
+                    <span className="text-xs text-(--as-subtle)">${fmtPrice(p.markPrice)}</span>
+                  </div>
+                </Td>
+                <Td className="as-mono text-right">
+                  <div className="flex flex-col items-end gap-0.5">
+                    <span className={cn("font-medium", p.unrealizedPnl >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                      {fmtUsd(p.unrealizedPnl, true)}
+                    </span>
+                    <span className={cn("text-xs", p.unrealizedPnlPct >= 0 ? "text-(--as-green)" : "text-(--as-red)")}>
+                      {p.unrealizedPnlPct >= 0 ? "+" : ""}
+                      {p.unrealizedPnlPct.toFixed(2)}%
+                    </span>
+                  </div>
+                </Td>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       </div>
