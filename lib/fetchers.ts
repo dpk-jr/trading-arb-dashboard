@@ -42,7 +42,7 @@ const lighterAccountFallback = new Map<
     at: number
     accounts: AccountSummary[]
     positions: PositionRow[]
-    subaccountTasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw }>
+    subaccountTasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw; hiddenEmpty?: boolean }>
   }
 >()
 
@@ -63,6 +63,7 @@ let txflowCtxCache: {
   at: number
   legs: ArbitrageLeg[]
 } | null = null
+const txflowLedgerCache = new Map<string, { at: number; netDeposits: number }>()
 let tradexyzCtxCache: {
   at: number
   legs: ArbitrageLeg[]
@@ -314,7 +315,7 @@ async function fetchLighterVenue(
     }
   }
 
-  const subaccountTasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw }> = []
+  const subaccountTasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw; hiddenEmpty?: boolean }> = []
 
   acctResults.forEach((res, idx) => {
     const cfg = configs[idx]
@@ -342,12 +343,14 @@ async function fetchLighterVenue(
     const list = res.value.data.accounts ?? []
     const cfgAccounts: AccountSummary[] = []
     const cfgPositions: PositionRow[] = []
-    const cfgSubTasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw }> = []
+    const cfgSubTasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw; hiddenEmpty?: boolean }> = []
 
     list.forEach((raw, subIdx) => {
       const col = num(raw.collateral)
       const activePos = (raw.positions ?? []).filter((p) => Math.abs(num(p.position)) > 0)
-      if (subIdx > 0 && col < 0.01 && activePos.length === 0) return
+      const isHiddenEmpty = subIdx > 0 && col < 0.01 && activePos.length === 0
+      cfgSubTasks.push({ cfg, raw, hiddenEmpty: isHiddenEmpty })
+      if (isHiddenEmpty) return
 
       const unrealized = activePos.reduce((acc, p) => acc + num(p.unrealized_pnl), 0)
       const realized = activePos.reduce((acc, p) => acc + num(p.realized_pnl), 0)
@@ -380,7 +383,8 @@ async function fetchLighterVenue(
         const size = Math.abs(num(p.position))
         const entry = num(p.avg_entry_price)
         const notional = Math.abs(num(p.position_value))
-        const ob = markMap.get(normalizeSymbol(p.symbol))
+        const sym = normalizeSymbol(p.symbol)
+        const ob = markMap.get(sym)
         const mark = ob ? num(ob.mark_price, size > 0 ? notional / size : entry) : size > 0 ? notional / size : entry
         const imf = num(p.initial_margin_fraction)
         const uPnl = num(p.unrealized_pnl)
@@ -391,7 +395,7 @@ async function fetchLighterVenue(
           venueLabel,
           address: cfg.address,
           accountLabel: `${cfg.label}${labelSuffix}`,
-          symbol: normalizeSymbol(p.symbol),
+          symbol: sym,
           side: p.sign >= 0 ? "LONG" : "SHORT",
           size,
           entryPrice: entry,
@@ -402,12 +406,11 @@ async function fetchLighterVenue(
           realizedPnl: num(p.realized_pnl),
           liquidationPrice: num(p.liquidation_price) > 0 ? num(p.liquidation_price) : null,
           fundingPaid: num(p.total_funding_paid_out),
+          fundingRate8h: fundingMap.get(sym) ?? 0,
           leverage: imf > 0 ? Math.round((100 / imf) * 10) / 10 : null,
           marginMode: p.margin_mode === 1 ? "ISOLATED" : "CROSS",
         })
       }
-
-      cfgSubTasks.push({ cfg, raw })
     })
 
     if (cfgAccounts.length > 0) {
@@ -483,16 +486,18 @@ async function fetchLighterVenue(
     const needRecentTrades =
       !lighterTradesCache.has(venueCacheKey) ||
       now - (lastLighterTradesFetchAt.get(venueCacheKey) ?? 0) >= 4_000
-    for (const { cfg, raw } of subaccountTasks) {
-      const acct = accounts.find((a) => a.accountIndex === raw.index && a.address === cfg.address)
+    for (const { cfg, raw, hiddenEmpty } of subaccountTasks) {
+      if (hiddenEmpty) continue
+      const acct = accounts.find((a) => a.configId === cfg.id && a.accountIndex === raw.index)
       const cachedRealized = lighterRealizedCache.get(`${venue}-${cfg.address}-${raw.index}`)
-      if (acct && acct.realizedPnl === 0 && cachedRealized !== undefined) {
+      if (acct && cachedRealized !== undefined) {
         acct.realizedPnl = cachedRealized
       }
     }
-    if (needRecentTrades && subaccountTasks.length > 0) {
+    const activeTasks = subaccountTasks.filter((s) => !s.hiddenEmpty)
+    if (needRecentTrades && activeTasks.length > 0) {
       await Promise.allSettled(
-        subaccountTasks.map(({ cfg, raw }) => fetchLighterTrades(cfg, raw.index, 1, 25))
+        activeTasks.map(({ cfg, raw }) => fetchLighterTrades(cfg, raw.index, 1, 25))
       )
       lastLighterTradesFetchAt.set(venueCacheKey, Date.now())
     }
@@ -509,14 +514,16 @@ async function fetchLighterVenue(
       lighterTradesCache.set(venueCacheKey, trades)
     }
   } else {
+    const latestPnlBySub = new Map<string, number>()
+
     await Promise.allSettled(
-      subaccountTasks.flatMap(({ cfg, raw }) => {
+      subaccountTasks.flatMap(({ cfg, raw, hiddenEmpty }) => {
         const acctDailyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
         const acctHourlyMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
         perAccountDailyMaps.push(acctDailyMap)
         perAccountHourlyMaps.push(acctHourlyMap)
 
-        return [
+        const tasks: Array<Promise<unknown>> = [
           fetchJson<{ pnl?: LighterPnlRaw[] }>(
             `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1d&start_timestamp=0&end_timestamp=${now}&count_back=185`
           ).then(({ data }) => {
@@ -524,7 +531,7 @@ async function fetchLighterVenue(
               const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
               const dayKey = new Date(tsMs).toISOString().slice(0, 10)
               const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
-              const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
+              const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + num(pt.trade_pnl) + num(pt.pool_pnl))
               const prev = acctDailyMap.get(dayKey)
               if (!prev || tsMs >= prev.rawTs) {
                 acctDailyMap.set(dayKey, {
@@ -538,11 +545,7 @@ async function fetchLighterVenue(
             }
             const latest = Array.from(acctDailyMap.values()).sort((a, b) => a.ts - b.ts).at(-1)
             if (latest) {
-              lighterRealizedCache.set(`${venue}-${cfg.address}-${raw.index}`, latest.pnl)
-              const acct = accounts.find((a) => a.accountIndex === raw.index && a.address === cfg.address)
-              if (acct && acct.realizedPnl === 0) {
-                acct.realizedPnl = latest.pnl
-              }
+              latestPnlBySub.set(`${cfg.id}:${raw.index}`, latest.pnl)
             }
           }),
           fetchJson<{ pnl?: LighterPnlRaw[] }>(
@@ -552,7 +555,7 @@ async function fetchLighterVenue(
               const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
               const hourKey = new Date(tsMs).toISOString().slice(0, 13)
               const pnlVal = num(pt.trade_pnl) + num(pt.trade_spot_pnl) + num(pt.pool_pnl)
-              const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + pnlVal)
+              const eqVal = Math.max(0, num(pt.inflow) - num(pt.outflow) + num(pt.trade_pnl) + num(pt.pool_pnl))
               const prev = acctHourlyMap.get(hourKey)
               if (!prev || tsMs >= prev.rawTs) {
                 acctHourlyMap.set(hourKey, {
@@ -565,10 +568,36 @@ async function fetchLighterVenue(
               }
             }
           }),
-          fetchLighterTrades(cfg, raw.index, 12, 100),
         ]
+        if (!hiddenEmpty) {
+          tasks.push(fetchLighterTrades(cfg, raw.index, 12, 100))
+        }
+        return tasks
       })
     )
+
+    // First pass: assign each visible subaccount's own /api/v1/pnl total
+    for (const { cfg, raw, hiddenEmpty } of subaccountTasks) {
+      if (hiddenEmpty) continue
+      const subPnl = latestPnlBySub.get(`${cfg.id}:${raw.index}`)
+      if (subPnl === undefined) continue
+      const acct = accounts.find((a) => a.configId === cfg.id && a.accountIndex === raw.index)
+      if (acct) acct.realizedPnl = subPnl
+    }
+    // Second pass: fold any closed/emptied subaccount realized PnL into the wallet's primary account
+    for (const { cfg, raw, hiddenEmpty } of subaccountTasks) {
+      if (!hiddenEmpty) continue
+      const subPnl = latestPnlBySub.get(`${cfg.id}:${raw.index}`)
+      if (subPnl === undefined) continue
+      const primaryAcct = accounts.find((a) => a.configId === cfg.id)
+      if (primaryAcct) primaryAcct.realizedPnl += subPnl
+    }
+    for (const acct of accounts) {
+      if (acct.accountIndex !== undefined) {
+        lighterRealizedCache.set(`${venue}-${acct.address}-${acct.accountIndex}`, acct.realizedPnl)
+      }
+    }
+
     if (perAccountDailyMaps.length > 0 || perAccountHourlyMaps.length > 0) {
       lighterPnlCache.set(venueCacheKey, { daily: perAccountDailyMaps, hourly: perAccountHourlyMaps })
     }
@@ -744,17 +773,28 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
   const [ctxLegs, ...acctBundles] = await Promise.all([
     metaCtxPromise,
     ...configs.map(async (cfg) => {
-      const [chRes, fillsRes] = await Promise.allSettled([
+      const addrKey = cfg.address.toLowerCase()
+      const cachedLedger = txflowLedgerCache.get(addrKey)
+      const reuseLedger = fast && cachedLedger && now - cachedLedger.at < 60_000
+      const [chRes, fillsRes, ledgerRes] = await Promise.allSettled([
         txflowPost<TxFlowClearinghouse>({ type: "clearinghouseState", user: cfg.address }),
         txflowPost<{ data?: { data?: TxFlowFill[] } | TxFlowFill[] }>({ type: "userFills", user: cfg.address }),
+        reuseLedger && cachedLedger
+          ? Promise.resolve({ cached: cachedLedger.netDeposits })
+          : txflowPost<{
+              data?:
+                | { data?: Array<{ delta?: { type?: string; usdc?: string; amount?: string } }> }
+                | Array<{ delta?: { type?: string; usdc?: string; amount?: string } }>
+            }>({ type: "userNonFundingLedgerUpdates", user: cfg.address, startTime: 0 }),
       ])
-      return { cfg, chRes, fillsRes }
+      return { cfg, chRes, fillsRes, ledgerRes }
     }),
   ])
 
+  const txFundingMap = new Map(ctxLegs.map((l) => [l.symbol, l.fundingRate8h]))
   const since90d = Date.now() - 90 * 86400 * 1000
 
-  for (const { cfg, chRes, fillsRes } of acctBundles) {
+  for (const { cfg, chRes, fillsRes, ledgerRes } of acctBundles) {
     let fillsList: TxFlowFill[] = []
     if (fillsRes.status === "fulfilled") {
       const raw = fillsRes.value.data.data
@@ -784,7 +824,30 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
       }
     }
 
-    const realizedSum = fillsList.reduce((acc, f) => acc + num(f.closedPnl) - num(f.fee), 0)
+    const addrKey = cfg.address.toLowerCase()
+    let netDep: number | null = txflowLedgerCache.get(addrKey)?.netDeposits ?? null
+    if (ledgerRes.status === "fulfilled") {
+      const val = ledgerRes.value
+      if ("cached" in val) {
+        netDep = val.cached
+      } else {
+        const rawLedger = val.data?.data
+        const updates = Array.isArray(rawLedger) ? rawLedger : Array.isArray(rawLedger?.data) ? rawLedger.data : []
+        if (updates.length > 0) {
+          let depSum = 0
+          for (const u of updates) {
+            const typ = u.delta?.type
+            const amt = num(u.delta?.usdc ?? u.delta?.amount)
+            if (typ === "deposit") depSum += amt
+            else if (typ === "withdraw") depSum -= amt
+          }
+          netDep = depSum
+          txflowLedgerCache.set(addrKey, { at: Date.now(), netDeposits: depSum })
+        }
+      }
+    }
+
+    const fillsRealized = fillsList.reduce((acc, f) => acc + num(f.closedPnl) - num(f.fee), 0)
 
     if (chRes.status === "fulfilled") {
       const d = chRes.value.data.data
@@ -823,11 +886,14 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
           realizedPnl: 0,
           liquidationPrice: p.liquidationPx ? num(p.liquidationPx) : null,
           fundingPaid: 0,
+          fundingRate8h: txFundingMap.get(sym),
           leverage: lev,
           marginMode: "CROSS",
         })
       }
       positions.push(...parsedPos)
+
+      const realizedSum = netDep !== null ? equity - netDep - uPnlSum : fillsRealized
 
       accounts.push({
         id: cfg.id,
@@ -843,7 +909,7 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
         marginUsed,
         unrealizedPnl: uPnlSum,
         realizedPnl: realizedSum,
-        netDeposits: null,
+        netDeposits: netDep,
         openPositionsCount: parsedPos.length,
         openOrdersCount: 0,
         color: cfg.color,
@@ -852,20 +918,22 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
       const dMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
       const hMap = new Map<string, { ts: number; rawTs: number; pnl: number; equity: number; volume: number }>()
       const sortedFills = [...fillsList].filter((f) => f.time >= since90d).sort((a, b) => a.time - b.time)
+      const fills90dPnl = sortedFills.reduce((acc, f) => acc + num(f.closedPnl) - num(f.fee), 0)
+      const priorPnl = realizedSum - fills90dPnl
       const eqBase = equity - uPnlSum - realizedSum
-      let cumPnl = 0
+      let cumPnl = priorPnl
 
       if (sortedFills.length > 0) {
         const startDay = new Date(since90d).toISOString().slice(0, 10)
         dMap.set(startDay, {
           ts: new Date(startDay + "T00:00:00Z").getTime(),
           rawTs: since90d,
-          pnl: 0,
-          equity: Math.max(0, eqBase),
+          pnl: priorPnl,
+          equity: Math.max(0, eqBase + priorPnl),
           volume: 0,
         })
         const weekAgo = now - 168 * 3600 * 1000
-        let preWeekPnl = 0
+        let preWeekPnl = priorPnl
         for (const f of sortedFills) {
           const delta = num(f.closedPnl) - num(f.fee)
           if (f.time < weekAgo) preWeekPnl += delta
@@ -1080,6 +1148,7 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
   } else {
     errors.push(`Markets: ${mktRes.err?.message ?? "error"}`)
   }
+  const arcFundingMap = new Map(marketLegs.map((l) => [l.symbol, l.fundingRate8h]))
 
   for (const { cfg, accRes, fillsRes, portRes } of acctBundles) {
     let fillsList: ArcusFillRaw[] = []
@@ -1194,6 +1263,7 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
           realizedPnl: num(p.realizedPnl),
           liquidationPrice: num(p.liquidationPrice) > 0 ? num(p.liquidationPrice) : null,
           fundingPaid: 0,
+          fundingRate8h: arcFundingMap.get(sym),
           leverage: p.leverage ? num(p.leverage) : null,
           marginMode: p.marginMode?.toUpperCase() === "ISOLATED" ? "ISOLATED" : "CROSS",
         })
@@ -1448,6 +1518,7 @@ async function fetchTradeXyzVenue(configs: AccountConfig[], fast = false) {
   for (const leg of ctxRes.legs) {
     marketLegs.push(leg)
   }
+  const xyzFundingMap = new Map(marketLegs.map((l) => [l.symbol, l.fundingRate8h]))
 
   const since90d = Date.now() - 90 * 86400 * 1000
 
@@ -1522,6 +1593,7 @@ async function fetchTradeXyzVenue(configs: AccountConfig[], fast = false) {
           realizedPnl: 0,
           liquidationPrice: p.liquidationPx ? num(p.liquidationPx) : null,
           fundingPaid: p.cumFunding?.sinceOpen !== undefined ? num(p.cumFunding.sinceOpen) : 0,
+          fundingRate8h: xyzFundingMap.get(sym),
           leverage: lev,
           marginMode,
         })

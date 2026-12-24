@@ -59,6 +59,7 @@ export type PositionRow = {
   realizedPnl: number
   liquidationPrice: number | null
   fundingPaid: number
+  fundingRate8h?: number
   leverage: number | null
   marginMode: "CROSS" | "ISOLATED"
 }

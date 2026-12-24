@@ -45,11 +45,6 @@ export function Overview({
 
   const accounts = selectedVenue === "all" ? data.accounts : data.accounts.filter((a) => a.venue === selectedVenue)
   const positions = selectedVenue === "all" ? data.positions : data.positions.filter((p) => p.venue === selectedVenue)
-  const arbs =
-    selectedVenue === "all"
-      ? data.arbitrage
-      : data.arbitrage.filter((a) => a.venues.some((v) => v.venue === selectedVenue))
-
   const equity = accounts.reduce((s, a) => s + a.equity, 0)
   const avail = accounts.reduce((s, a) => s + a.availableBalance, 0)
   const uPnl = positions.reduce((s, p) => s + p.unrealizedPnl, 0)
@@ -58,8 +53,20 @@ export function Overview({
   const longNtl = positions.filter((p) => p.side === "LONG").reduce((s, p) => s + p.notionalValue, 0)
   const shortNtl = positions.filter((p) => p.side === "SHORT").reduce((s, p) => s + p.notionalValue, 0)
   const totalNtl = longNtl + shortNtl
-  const topArb = arbs[0]
-  const actionableCount = arbs.filter((a) => a.signal === "ACTIONABLE").length
+
+  const arbFundingLookup = new Map<string, number>()
+  for (const row of data.arbitrage) {
+    for (const leg of row.venues) {
+      arbFundingLookup.set(`${leg.venue}:${row.symbol}`, leg.fundingRate8h)
+    }
+  }
+  const posFunding = positions.map((p) => {
+    const rate8h = p.fundingRate8h ?? arbFundingLookup.get(`${p.venue}:${p.symbol}`) ?? 0
+    const dir = p.side === "LONG" ? -1 : 1
+    return { pos: p, estDaily: dir * p.notionalValue * rate8h * 3 }
+  })
+  const dailyFundingEst = posFunding.reduce((s, x) => s + x.estDaily, 0)
+  const accruedFunding = positions.reduce((s, p) => s + p.fundingPaid, 0)
 
   const cards: Array<{
     id: string
@@ -109,14 +116,26 @@ export function Overview({
       ],
     },
     {
-      id: "arb",
-      title: t.kpiArbEdge,
-      value: topArb ? `${topArb.priceSpreadBps.toFixed(1)} bps` : "0.0 bps",
-      deltaText: topArb ? `${topArb.symbol}` : "—",
-      deltaTone: actionableCount > 0 ? "positive" : "neutral",
-      subtext: `${actionableCount} ${t.kpiArbEdgeSub}`,
-      targetSection: "arbitrage",
-      breakdown: arbs.slice(0, 4).map((a) => [a.symbol, `${a.priceSpreadBps.toFixed(1)} bps`]),
+      id: "funding",
+      title: t.kpiFunding,
+      value: `${fmtUsd(dailyFundingEst, true)}/d`,
+      deltaText: fmtUsd(accruedFunding, true),
+      deltaTone: accruedFunding > 0 ? "positive" : accruedFunding < 0 ? "negative" : "neutral",
+      subtext: t.kpiFundingSub,
+      targetSection: "positions",
+      breakdown:
+        posFunding.length > 0
+          ? Array.from(
+              posFunding.reduce((m, { pos, estDaily }) => {
+                const label = `${pos.symbol} (${pos.side === "LONG" ? "L" : "S"})`
+                m.set(label, (m.get(label) ?? 0) + estDaily)
+                return m
+              }, new Map<string, number>())
+            )
+              .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+              .slice(0, 4)
+              .map(([label, estDaily]) => [label, `${fmtUsd(estDaily, true)}/d`])
+          : [["—", "$0.00/d"]],
     },
   ]
 
@@ -163,8 +182,8 @@ export function Overview({
                     <DropdownMenuLabel className="px-2.5 py-1.5 text-xs font-normal text-(--as-subtle)">
                       {t.compareWith}
                     </DropdownMenuLabel>
-                    {card.breakdown.map(([k, v]) => (
-                      <div key={k} className="flex items-center justify-between gap-2 px-2.5 py-1 text-xs">
+                    {card.breakdown.map(([k, v], idx) => (
+                      <div key={`${k}-${idx}`} className="flex items-center justify-between gap-2 px-2.5 py-1 text-xs">
                         <span className="truncate text-(--as-muted)">{k}</span>
                         <span className="as-mono shrink-0 font-medium text-(--as-ink)">{v}</span>
                       </div>
@@ -195,7 +214,11 @@ export function Overview({
                     ? netPnl >= 0
                       ? "text-(--as-green)"
                       : "text-(--as-red)"
-                    : "text-(--as-ink)"
+                    : card.id === "funding" && dailyFundingEst !== 0
+                      ? dailyFundingEst > 0
+                        ? "text-(--as-green)"
+                        : "text-(--as-red)"
+                      : "text-(--as-ink)"
                 )}
               >
                 {card.value}
