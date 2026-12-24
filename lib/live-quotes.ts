@@ -50,11 +50,44 @@ function patchSeriesTail(
   }
 }
 
+export function syncCalendarToday(
+  calendar: DashboardPayload["dailyCalendar"],
+  ts: number,
+  liveNetPnl: number,
+  liveEquity: number
+): DashboardPayload["dailyCalendar"] {
+  if (calendar.length === 0) return calendar
+  const todayUtc = new Date(ts).toISOString().slice(0, 10)
+  const utcMidnightMs = new Date(todayUtc + "T00:00:00Z").getTime()
+  const last = calendar[calendar.length - 1]
+  if (last.date < todayUtc) {
+    return [
+      ...calendar,
+      {
+        date: todayUtc,
+        timestamp: utcMidnightMs,
+        dailyPnl: liveNetPnl - last.cumulativePnl,
+        cumulativePnl: liveNetPnl,
+        equity: Math.max(0, liveEquity),
+        volume: 0,
+      },
+    ]
+  }
+  const prevCum = calendar.length >= 2 ? calendar[calendar.length - 2].cumulativePnl : last.cumulativePnl - last.dailyPnl
+  const updatedLast = {
+    ...last,
+    dailyPnl: liveNetPnl - prevCum,
+    cumulativePnl: liveNetPnl,
+    equity: Math.max(0, liveEquity),
+  }
+  return [...calendar.slice(0, -1), updatedLast]
+}
+
 /**
  * Applies ultra-low-latency direct venue quotes onto the latest DashboardPayload snapshot:
  * - Updates arbitrage legs, spreads, signals, and Top Arb KPI immediately
  * - Updates open positions' mark prices, notional exposure, and mark-to-market uPnL
- * - Synchronizes account equity/uPnL, KPI totals, and PnL/Equity chart tails consistently
+ * - Synchronizes account equity/uPnL, KPI totals, and PnL/Equity chart & calendar tails consistently
  */
 export function applyLiveQuotesToPayload(
   prev: DashboardPayload,
@@ -144,6 +177,7 @@ export function applyLiveQuotesToPayload(
       })
     : prev.accounts
 
+  const nowTs = Date.now()
   const nextEquity = anyPosChanged ? Math.max(0, prev.summary.totalEquity + deltaUpnlTotal) : prev.summary.totalEquity
   const nextUnrealized = anyPosChanged ? prev.summary.totalUnrealizedPnl + deltaUpnlTotal : prev.summary.totalUnrealizedPnl
   const nextNetPnl = anyPosChanged ? prev.summary.netPnl + deltaUpnlTotal : prev.summary.netPnl
@@ -155,6 +189,7 @@ export function applyLiveQuotesToPayload(
     : prev.summary.shortNotional
 
   const nextPnlSeries = anyPosChanged ? patchSeriesTail(prev.pnlSeries, deltaUpnlTotal) : prev.pnlSeries
+  const nextCalendar = anyPosChanged ? syncCalendarToday(prev.dailyCalendar, nowTs, nextNetPnl, nextEquity) : prev.dailyCalendar
   let nextVenuePnlSeries = prev.venuePnlSeries
   if (anyPosChanged && prev.venuePnlSeries) {
     const updatedVenueSeries = { ...prev.venuePnlSeries }
@@ -169,12 +204,13 @@ export function applyLiveQuotesToPayload(
 
   return {
     ...prev,
-    generatedAt: Date.now(),
+    generatedAt: nowTs,
     arbitrage: nextArbitrage,
     positions: nextPositions,
     accounts: nextAccounts,
     pnlSeries: nextPnlSeries,
     venuePnlSeries: nextVenuePnlSeries,
+    dailyCalendar: nextCalendar,
     summary: {
       ...prev.summary,
       totalEquity: nextEquity,

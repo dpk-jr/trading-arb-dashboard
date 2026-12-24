@@ -1404,6 +1404,98 @@ function alignSeriesTail(
   })
 }
 
+function ensureTodayDailyPoint(pts: PnlPoint[], now: number, liveEquity: number, liveNetPnl: number): PnlPoint[] {
+  const todayUtc = new Date(now).toISOString().slice(0, 10)
+  const utcMidnightMs = new Date(todayUtc + "T00:00:00Z").getTime()
+  if (pts.length === 0) {
+    return [
+      {
+        timestamp: utcMidnightMs,
+        label: formatDayLabel(utcMidnightMs),
+        fullDate: todayUtc,
+        equity: Math.max(0, liveEquity),
+        pnl: liveNetPnl,
+        dailyPnl: 0,
+        prevPnl: liveNetPnl,
+        volume: 0,
+      },
+    ]
+  }
+  const last = pts[pts.length - 1]
+  if (last.fullDate >= todayUtc) return pts
+  return [
+    ...pts,
+    {
+      timestamp: utcMidnightMs,
+      label: formatDayLabel(utcMidnightMs),
+      fullDate: todayUtc,
+      equity: last.equity,
+      pnl: last.pnl,
+      dailyPnl: 0,
+      prevPnl: last.pnl,
+      volume: 0,
+    },
+  ]
+}
+
+function buildUtcTodaySeries(
+  hourlyAligned: PnlPoint[],
+  dailyAligned: PnlPoint[],
+  now: number,
+  liveEquity: number,
+  liveNetPnl: number
+): PnlPoint[] {
+  const todayUtc = new Date(now).toISOString().slice(0, 10)
+  const utcMidnightMs = new Date(todayUtc + "T00:00:00Z").getTime()
+
+  const prevDay = [...dailyAligned].reverse().find((d) => d.fullDate < todayUtc)
+  const preMidnightHour = [...hourlyAligned].reverse().find((h) => h.timestamp < utcMidnightMs)
+  const basePnl0 = prevDay?.pnl ?? preMidnightHour?.pnl ?? hourlyAligned[0]?.pnl ?? liveNetPnl
+  const baseEq0 = prevDay?.equity ?? preMidnightHour?.equity ?? hourlyAligned[0]?.equity ?? liveEquity
+
+  const afterMidnight = hourlyAligned.filter((p) => p.timestamp > utcMidnightMs)
+  const rawPts: PnlPoint[] = [
+    {
+      timestamp: utcMidnightMs,
+      label: "00:00",
+      fullDate: todayUtc,
+      equity: Math.max(0, baseEq0),
+      pnl: basePnl0,
+      dailyPnl: 0,
+      prevPnl: basePnl0,
+      volume: 0,
+    },
+    ...afterMidnight,
+  ]
+
+  if (afterMidnight.length === 0) {
+    const tailTs = Math.max(utcMidnightMs + 60_000, Math.floor(now / 60_000) * 60_000)
+    rawPts.push({
+      timestamp: tailTs,
+      label: formatHourLabel(tailTs),
+      fullDate: todayUtc,
+      equity: Math.max(0, liveEquity),
+      pnl: liveNetPnl,
+      dailyPnl: liveNetPnl - basePnl0,
+      prevPnl: basePnl0,
+      volume: 0,
+    })
+  } else {
+    const lastIdx = rawPts.length - 1
+    rawPts[lastIdx] = {
+      ...rawPts[lastIdx],
+      equity: Math.max(0, liveEquity),
+      pnl: liveNetPnl,
+    }
+  }
+
+  return rawPts.map((pt, i) => ({
+    ...pt,
+    prevPnl: basePnl0,
+    dailyPnl: i === 0 ? 0 : pt.pnl - rawPts[i - 1].pnl,
+  }))
+}
+
 const DEFAULT_OVERLAP_SYMBOLS = new Set([
   "BTC",
   "ETH",
@@ -1565,11 +1657,27 @@ async function buildDashboardPayloadInner(
     uPnl: number
   ) => {
     const anchor = getSettledAnchor(key, realizedPnl, eq - uPnl)
+    const nowTs = Date.now()
+    const hourlyAligned = alignSeriesTail(mergePnlTimeline(hMaps, 168, true, eq, pnl), eq, pnl, anchor.pnl, anchor.eq)
+    const d30 = alignSeriesTail(
+      ensureTodayDailyPoint(mergePnlTimeline(dMaps, 30, false, eq, pnl), nowTs, eq, pnl),
+      eq,
+      pnl,
+      anchor.pnl,
+      anchor.eq
+    )
+    const d90 = alignSeriesTail(
+      ensureTodayDailyPoint(mergePnlTimeline(dMaps, 90, false, eq, pnl), nowTs, eq, pnl),
+      eq,
+      pnl,
+      anchor.pnl,
+      anchor.eq
+    )
     return {
-      "24H": alignSeriesTail(mergePnlTimeline(hMaps, 24, true, eq, pnl), eq, pnl, anchor.pnl, anchor.eq),
-      "7D": alignSeriesTail(mergePnlTimeline(hMaps, 168, true, eq, pnl), eq, pnl, anchor.pnl, anchor.eq),
-      "30D": alignSeriesTail(mergePnlTimeline(dMaps, 30, false, eq, pnl), eq, pnl, anchor.pnl, anchor.eq),
-      "90D": alignSeriesTail(mergePnlTimeline(dMaps, 90, false, eq, pnl), eq, pnl, anchor.pnl, anchor.eq),
+      "24H": buildUtcTodaySeries(hourlyAligned, d30, nowTs, eq, pnl),
+      "7D": hourlyAligned,
+      "30D": d30,
+      "90D": d90,
     }
   }
 
@@ -1619,7 +1727,14 @@ async function buildDashboardPayloadInner(
     ),
   }
 
-  const calendarPoints = mergePnlTimeline(dailyMaps, 185, false, totalEquity, netPnl)
+  const allAnchor = getSettledAnchor("all", totalRealizedPnl, totalEquity - totalUnrealizedPnl)
+  const calendarPoints = alignSeriesTail(
+    ensureTodayDailyPoint(mergePnlTimeline(dailyMaps, 185, false, totalEquity, netPnl), Date.now(), totalEquity, netPnl),
+    totalEquity,
+    netPnl,
+    allAnchor.pnl,
+    allAnchor.eq
+  )
   const dailyCalendar: CalendarDayPoint[] = calendarPoints.map((pt) => ({
     date: pt.fullDate,
     timestamp: pt.timestamp,

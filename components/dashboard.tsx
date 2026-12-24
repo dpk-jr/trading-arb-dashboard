@@ -6,7 +6,7 @@ import { toast } from "sonner"
 import { BREAKPOINTS, useMediaQuery } from "@/lib/use-media-query"
 import { cn } from "@/lib/utils"
 import type { AccountConfig, DashboardPayload, VenueId } from "@/lib/types"
-import { applyLiveQuotesToPayload, startDirectVenueQuotes, type LiveQuoteMap } from "@/lib/live-quotes"
+import { applyLiveQuotesToPayload, startDirectVenueQuotes, syncCalendarToday, type LiveQuoteMap } from "@/lib/live-quotes"
 import { MONITORED_ACCOUNTS } from "@/lib/venues"
 import { useLocale } from "./providers"
 import { Sidebar, type NavSection } from "./sidebar"
@@ -162,7 +162,15 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
               return applyQuotes({
                 ...incoming,
                 trades: mergedTrades,
-                dailyCalendar: prev.dailyCalendar.length > 0 ? prev.dailyCalendar : incoming.dailyCalendar,
+                dailyCalendar:
+                  prev.dailyCalendar.length > 0
+                    ? syncCalendarToday(
+                        prev.dailyCalendar,
+                        incoming.generatedAt,
+                        incoming.summary.netPnl,
+                        incoming.summary.totalEquity
+                      )
+                    : incoming.dailyCalendar,
                 venuePnlSeries: incoming.venuePnlSeries ?? prev.venuePnlSeries,
                 txflowUniverse: incoming.txflowUniverse ?? prev.txflowUniverse,
               })

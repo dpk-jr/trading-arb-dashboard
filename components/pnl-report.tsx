@@ -665,7 +665,7 @@ export function PnlReport({
               </span>
             )}
             <span className="as-mono min-w-0 truncate text-xs text-(--as-subtle)">
-              {activeTimestampLabel ?? ""}
+              {activeTimestampLabel ?? (timeframe === "24H" ? "00:00 UTC reset" : "")}
             </span>
           </div>
 
@@ -706,6 +706,7 @@ export function PnlReport({
                 <button
                   key={tf}
                   type="button"
+                  title={tf === "24H" ? "00:00 UTC reset" : undefined}
                   onClick={() => setTimeframe(tf)}
                   className={cn(
                     "as-mono cursor-pointer rounded-md px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap transition-colors max-md:h-9 max-md:px-1",
@@ -714,7 +715,7 @@ export function PnlReport({
                       : "text-(--as-muted) hover:text-(--as-ink)"
                   )}
                 >
-                  {tf}
+                  {tf === "24H" ? "1D" : tf}
                 </button>
               ))}
             </div>
