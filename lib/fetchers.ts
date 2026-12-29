@@ -459,7 +459,7 @@ async function fetchLighterVenue(
         const price = num(t.price)
         const size = num(t.size)
         trades.push({
-          id: `${venue}-${t.trade_id_str ?? t.trade_id}`,
+          id: `${venue}-${accountIndex}-${t.trade_id_str ?? t.trade_id}`,
           venue,
           venueLabel,
           address: cfg.address,
@@ -779,7 +779,11 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
       const reuseLedger = fast && cachedLedger && now - cachedLedger.at < 60_000
       const [chRes, fillsRes, ledgerRes] = await Promise.allSettled([
         txflowPost<TxFlowClearinghouse>({ type: "clearinghouseState", user: cfg.address }),
-        txflowPost<{ data?: { data?: TxFlowFill[] } | TxFlowFill[] }>({ type: "userFills", user: cfg.address }),
+        txflowPost<{ data?: { data?: TxFlowFill[] } | TxFlowFill[] }>({
+          type: "userFills",
+          user: cfg.address,
+          limit: 500,
+        }),
         reuseLedger && cachedLedger
           ? Promise.resolve({ cached: cachedLedger })
           : txflowPost<{
@@ -2173,20 +2177,28 @@ async function buildDashboardPayloadInner(
   ) => {
     const anchor = getSettledAnchor(key, pnl, eq)
     const nowTs = Date.now()
-    const hourlyAligned = alignSeriesTail(mergePnlTimeline(hMaps, 168, true, eq, pnl), eq, pnl, anchor.pnl, anchor.eq)
-    const d30 = alignSeriesTail(
-      ensureTodayDailyPoint(mergePnlTimeline(dMaps, 30, false, eq, pnl), nowTs, eq, pnl),
-      eq,
-      pnl,
-      anchor.pnl,
-      anchor.eq
+    const zeroFirstStep = (pts: PnlPoint[]) =>
+      pts.length > 0 ? [{ ...pts[0], dailyPnl: 0 }, ...pts.slice(1)] : pts
+    const hourlyAligned = zeroFirstStep(
+      alignSeriesTail(mergePnlTimeline(hMaps, 169, true, eq, pnl), eq, pnl, anchor.pnl, anchor.eq)
     )
-    const d90 = alignSeriesTail(
-      ensureTodayDailyPoint(mergePnlTimeline(dMaps, 90, false, eq, pnl), nowTs, eq, pnl),
-      eq,
-      pnl,
-      anchor.pnl,
-      anchor.eq
+    const d30 = zeroFirstStep(
+      alignSeriesTail(
+        ensureTodayDailyPoint(mergePnlTimeline(dMaps, 31, false, eq, pnl), nowTs, eq, pnl),
+        eq,
+        pnl,
+        anchor.pnl,
+        anchor.eq
+      )
+    )
+    const d90 = zeroFirstStep(
+      alignSeriesTail(
+        ensureTodayDailyPoint(mergePnlTimeline(dMaps, 91, false, eq, pnl), nowTs, eq, pnl),
+        eq,
+        pnl,
+        anchor.pnl,
+        anchor.eq
+      )
     )
     const allRaw = alignSeriesTail(
       ensureTodayDailyPoint(mergePnlTimeline(dMaps, Number.MAX_SAFE_INTEGER, false, eq, pnl), nowTs, eq, pnl),
@@ -2404,20 +2416,18 @@ export async function fetchLifetimeTrades(accounts?: AccountConfig[]): Promise<T
           ).then((r) => ({ cfg, list: r.data.accounts ?? [] }))
         )
       )
-      const tasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw }> = []
+      const tasks: Array<{ cfg: AccountConfig; raw: LighterAccountRaw; subIdx: number }> = []
       for (const r of acctResults) {
         if (r.status !== "fulfilled") continue
         r.value.list.forEach((raw, subIdx) => {
-          const col = num(raw.collateral)
-          const activePos = (raw.positions ?? []).filter((p) => Math.abs(num(p.position)) > 0)
-          if (subIdx > 0 && col < 0.01 && activePos.length === 0) return
-          tasks.push({ cfg: r.value.cfg, raw })
+          tasks.push({ cfg: r.value.cfg, raw, subIdx })
         })
       }
 
       const out: TradeRow[] = []
       await Promise.allSettled(
-        tasks.map(async ({ cfg, raw }) => {
+        tasks.map(async ({ cfg, raw, subIdx }) => {
+          const acctLabel = subIdx > 0 ? `${cfg.label} #${subIdx + 1}` : cfg.label
           let cursor = ""
           let pages = 0
           while (pages < lighterMaxPages) {
@@ -2442,11 +2452,11 @@ export async function fetchLifetimeTrades(accounts?: AccountConfig[]): Promise<T
               const price = num(t.price)
               const size = num(t.size)
               out.push({
-                id: `${venue}-${t.trade_id_str ?? t.trade_id}`,
+                id: `${venue}-${raw.index}-${t.trade_id_str ?? t.trade_id}`,
                 venue,
                 venueLabel,
                 address: cfg.address,
-                accountLabel: cfg.label,
+                accountLabel: acctLabel,
                 symbol: normalizeSymbol(t.market_symbol),
                 marketKind: t.market_kind ?? "perps",
                 side,
