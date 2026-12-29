@@ -66,15 +66,17 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
   const [activeTab, setActiveTab] = useState<MonitorTab>("positions")
   const [selectedVenue, setSelectedVenue] = useState<VenueId | "all">("all")
   const [query, setQuery] = useState("")
-  const [tradeWindow, setTradeWindow] = useState<TradeWindow>(90)
+  const [tradeWindow, setTradeWindow] = useState<TradeWindow>("all")
   const [lifetimeTrades, setLifetimeTrades] = useState<TradeRow[] | null>(null)
   const [lifetimeLoading, setLifetimeLoading] = useState(false)
   const lifetimeEpochRef = useRef(0)
+  const lifetimeStartedRef = useRef(false)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
 
   const loadLifetimeTrades = useCallback(async () => {
     const reqEpoch = ++lifetimeEpochRef.current
     const walletEpoch = syncEpochRef.current
+    lifetimeStartedRef.current = true
     setLifetimeLoading(true)
     try {
       const res = await fetch("/api/trades", { cache: "no-store" })
@@ -219,6 +221,9 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
               })
             })
           }
+          if (!lifetimeStartedRef.current) {
+            void loadLifetimeTrades()
+          }
         }
       } catch {
         // Keep last valid snapshot and retry on next scheduled tick
@@ -251,7 +256,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
       clearTimer()
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [initialData, router])
+  }, [initialData, router, loadLifetimeTrades])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -418,6 +423,7 @@ export function TradingArbDashboard({ initialData }: { initialData?: DashboardPa
     (wallets: AccountConfig[], isCustom: boolean) => {
       syncEpochRef.current++
       lifetimeEpochRef.current++
+      lifetimeStartedRef.current = false
       setLifetimeTrades(null)
       const byId = new Map(wallets.map((w) => [w.id, w]))
       const byKey = new Map(wallets.map((w) => [`${w.venue}:${w.address.toLowerCase()}`, w]))

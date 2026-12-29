@@ -205,7 +205,7 @@ export function DeskMonitor({
     setSignalFilter("all")
     setRoleFilter("all")
     setTradeTypeFilter("all")
-    onTradeWindowChange(90)
+    onTradeWindowChange("all")
     setTradeLimit(50)
     onReset()
   }
