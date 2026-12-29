@@ -39,7 +39,7 @@ const EMPTY_PAYLOAD: DashboardPayload = {
   positions: [],
   arbitrage: [],
   trades: [],
-  pnlSeries: { "24H": [], "7D": [], "30D": [], "90D": [] },
+  pnlSeries: { "24H": [], "7D": [], "30D": [], "90D": [], ALL: [] },
   dailyCalendar: [],
   alerts: [],
 }

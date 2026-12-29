@@ -525,7 +525,7 @@ async function fetchLighterVenue(
 
         const tasks: Array<Promise<unknown>> = [
           fetchJson<{ pnl?: LighterPnlRaw[] }>(
-            `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1d&start_timestamp=0&end_timestamp=${now}&count_back=185`
+            `${baseUrl}/api/v1/pnl?by=index&value=${raw.index}&resolution=1d&start_timestamp=0&end_timestamp=${now}&count_back=2000`
           ).then(({ data }) => {
             for (const pt of data.pnl ?? []) {
               const tsMs = pt.timestamp > 1e12 ? pt.timestamp : pt.timestamp * 1000
@@ -926,24 +926,24 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
 
       const dMap = new Map<string, CachedMapEntry>()
       const hMap = new Map<string, CachedMapEntry>()
-      const sortedFills = [...fillsList].filter((f) => f.time >= since90d).sort((a, b) => a.time - b.time)
-      const fills90dPnl = sortedFills.reduce((acc, f) => acc + num(f.closedPnl) - num(f.fee), 0)
+      const sortedFills = [...fillsList].sort((a, b) => a.time - b.time)
+      const fillsTotalPnl = sortedFills.reduce((acc, f) => acc + num(f.closedPnl) - num(f.fee), 0)
       const netPnlAcc = realizedSum + uPnlSum
-      const priorPnl = netPnlAcc - fills90dPnl
+      const hasTruncatedFills = sortedFills.length >= 500
+      const priorPnl = hasTruncatedFills ? netPnlAcc - fillsTotalPnl : 0
       const eqBase = equity - netPnlAcc
       let cumPnl = priorPnl
 
       if (sortedFills.length > 0) {
         const firstFillDayMs = new Date(new Date(sortedFills[0].time).toISOString().slice(0, 10) + "T00:00:00Z").getTime()
-        const anchorStartMs = new Date(
-          new Date(Math.max(since90d, firstLedgerTs ?? since90d)).toISOString().slice(0, 10) + "T00:00:00Z"
-        ).getTime()
+        const anchorBaseTs = firstLedgerTs ?? sortedFills[0].time
+        const anchorStartMs = new Date(new Date(anchorBaseTs).toISOString().slice(0, 10) + "T00:00:00Z").getTime()
         if (anchorStartMs < firstFillDayMs) {
           const daysGap = Math.max(1, Math.round((firstFillDayMs - anchorStartMs) / 86_400_000))
           for (let step = 0; step < daysGap; step++) {
             const tMs = anchorStartMs + step * 86_400_000
             const dKey = new Date(tMs).toISOString().slice(0, 10)
-            const interpPnl = priorPnl * (step / daysGap)
+            const interpPnl = hasTruncatedFills ? priorPnl * (step / daysGap) : 0
             dMap.set(dKey, {
               ts: tMs,
               rawTs: tMs,
@@ -953,14 +953,13 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
             })
           }
         } else {
-          const startDay = new Date(since90d).toISOString().slice(0, 10)
+          const startDay = new Date(anchorStartMs).toISOString().slice(0, 10)
           dMap.set(startDay, {
-            ts: new Date(startDay + "T00:00:00Z").getTime(),
-            rawTs: since90d,
+            ts: anchorStartMs,
+            rawTs: anchorStartMs,
             pnl: priorPnl,
             equity: Math.max(0, eqBase + priorPnl),
             volume: 0,
-            seedPnl: Math.abs(priorPnl) > 0.01 ? priorPnl : undefined,
           })
         }
 
@@ -1337,7 +1336,17 @@ async function fetchArcusVenue(configs: AccountConfig[], fast = false) {
           }
           const earliestDaily = sortedDaily[0]
           if (earliestDaily && Math.abs(earliestDaily.pnl) > 0.01) {
-            earliestDaily.seedPnl = earliestDaily.pnl
+            const preTs = earliestDaily.ts - 86_400_000
+            const preKey = new Date(preTs).toISOString().slice(0, 10)
+            if (!dMap.has(preKey)) {
+              dMap.set(preKey, {
+                ts: preTs,
+                rawTs: preTs,
+                pnl: 0,
+                equity: Math.max(0, netDep ?? earliestDaily.equity - earliestDaily.pnl),
+                volume: 0,
+              })
+            }
           }
         }
       }
@@ -2179,11 +2188,35 @@ async function buildDashboardPayloadInner(
       anchor.pnl,
       anchor.eq
     )
+    const allRaw = alignSeriesTail(
+      ensureTodayDailyPoint(mergePnlTimeline(dMaps, Number.MAX_SAFE_INTEGER, false, eq, pnl), nowTs, eq, pnl),
+      eq,
+      pnl,
+      anchor.pnl,
+      anchor.eq
+    )
+    const dAll =
+      allRaw.length > 0 && Math.abs(allRaw[0].pnl) > 0.005
+        ? [
+            {
+              timestamp: allRaw[0].timestamp - 86_400_000,
+              label: formatDayLabel(allRaw[0].timestamp - 86_400_000),
+              fullDate: new Date(allRaw[0].timestamp - 86_400_000).toISOString().slice(0, 10),
+              equity: Math.max(0, allRaw[0].equity - allRaw[0].pnl),
+              pnl: 0,
+              dailyPnl: 0,
+              prevPnl: 0,
+              volume: 0,
+            },
+            ...allRaw.map((pt, idx) => (idx === 0 ? { ...pt, dailyPnl: pt.pnl } : pt)),
+          ]
+        : allRaw
     return {
       "24H": buildUtcTodaySeries(hourlyAligned, d30, nowTs, eq, pnl),
       "7D": hourlyAligned,
       "30D": d30,
       "90D": d90,
+      ALL: dAll,
     }
   }
 
@@ -2234,16 +2267,21 @@ async function buildDashboardPayloadInner(
 
   const allAnchor = getSettledAnchor("all", netPnl, totalEquity)
   const calendarPoints = alignSeriesTail(
-    ensureTodayDailyPoint(mergePnlTimeline(dailyMaps, 185, false, totalEquity, netPnl), Date.now(), totalEquity, netPnl),
+    ensureTodayDailyPoint(
+      mergePnlTimeline(dailyMaps, Number.MAX_SAFE_INTEGER, false, totalEquity, netPnl),
+      Date.now(),
+      totalEquity,
+      netPnl
+    ),
     totalEquity,
     netPnl,
     allAnchor.pnl,
     allAnchor.eq
   )
-  const dailyCalendar: CalendarDayPoint[] = calendarPoints.map((pt) => ({
+  const dailyCalendar: CalendarDayPoint[] = calendarPoints.map((pt, idx) => ({
     date: pt.fullDate,
     timestamp: pt.timestamp,
-    dailyPnl: pt.dailyPnl,
+    dailyPnl: idx === 0 ? pt.pnl : pt.dailyPnl,
     cumulativePnl: pt.pnl,
     equity: pt.equity,
     volume: pt.volume,
@@ -2479,6 +2517,7 @@ export async function fetchLifetimeTrades(accounts?: AccountConfig[]): Promise<T
           const { data } = await txflowPost<{ data?: { data?: TxFlowFill[] } | TxFlowFill[] }>({
             type: "userFills",
             user: cfg.address,
+            limit: 500,
           })
           const raw = data.data
           const fills = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : []

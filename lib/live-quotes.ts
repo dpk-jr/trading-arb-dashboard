@@ -28,10 +28,10 @@ const num = (v: unknown, fb = 0): number => {
 }
 
 function patchSeriesTail(
-  series: Record<"24H" | "7D" | "30D" | "90D", PnlPoint[]>,
+  series: Record<"24H" | "7D" | "30D" | "90D" | "ALL", PnlPoint[]>,
   deltaPnl: number,
   ts = Date.now()
-): Record<"24H" | "7D" | "30D" | "90D", PnlPoint[]> {
+): Record<"24H" | "7D" | "30D" | "90D" | "ALL", PnlPoint[]> {
   if (Math.abs(deltaPnl) <= 1e-6) return series
   const todayUtc = new Date(ts).toISOString().slice(0, 10)
   const utcMidnightMs = new Date(todayUtc + "T00:00:00Z").getTime()
@@ -97,6 +97,7 @@ function patchSeriesTail(
     "7D": patchDailyOrHourly(series["7D"], false, false),
     "30D": patchDailyOrHourly(series["30D"], false, true),
     "90D": patchDailyOrHourly(series["90D"], false, true),
+    ALL: patchDailyOrHourly(series.ALL, false, true),
   }
 }
 

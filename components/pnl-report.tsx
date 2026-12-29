@@ -35,7 +35,7 @@ const MOBILE_GEOM = {
 
 const SVG_NS = "http://www.w3.org/2000/svg"
 
-type Timeframe = "24H" | "7D" | "30D" | "90D"
+type Timeframe = "24H" | "7D" | "30D" | "90D" | "ALL"
 type MetricMode = "periodPnl" | "pnl" | "dailyPnl" | "equity"
 
 const MASKED_USD = "$••••"
@@ -585,7 +585,7 @@ export function PnlReport({
       }
 
       const slotW = plotW / count
-      const barW = Math.min(18, Math.max(3, slotW * 0.62))
+      const barW = Math.min(18, Math.max(1, slotW * 0.72))
       const items = values.map((val, idx) => {
         const el = barElsRef.current[idx]
         const cx = plot0 + slotW * (idx + 0.5)
@@ -626,7 +626,7 @@ export function PnlReport({
     })
   }, [hoverIdx, metric])
 
-  const timeframes: Timeframe[] = ["24H", "7D", "30D", "90D"]
+  const timeframes: Timeframe[] = ["24H", "7D", "30D", "90D", "ALL"]
   const strokeToken = isNegative ? "var(--as-red)" : "var(--as-accent-fg)"
 
   const dragBox = useMemo(() => {
@@ -700,13 +700,13 @@ export function PnlReport({
             <div
               role="group"
               aria-label="Timeframe"
-              className="inline-grid h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:grid max-md:h-10 max-md:w-full max-md:grid-cols-4 md:inline-flex"
+              className="inline-grid h-8 items-center rounded-lg bg-(--as-sunken) p-0.5 shadow-(--as-shadow-control) max-md:grid max-md:h-10 max-md:w-full max-md:grid-cols-5 md:inline-flex"
             >
               {timeframes.map((tf) => (
                 <button
                   key={tf}
                   type="button"
-                  title={tf === "24H" ? "00:00 UTC reset" : undefined}
+                  title={tf === "24H" ? "00:00 UTC reset" : tf === "ALL" ? t.periodAll : undefined}
                   onClick={() => setTimeframe(tf)}
                   className={cn(
                     "as-mono cursor-pointer rounded-md px-2.5 py-1 text-center text-xs font-medium whitespace-nowrap transition-colors max-md:h-9 max-md:px-1",
