@@ -934,7 +934,9 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
       const fillsTotalPnl = sortedFills.reduce((acc, f) => acc + num(f.closedPnl) - num(f.fee), 0)
       const netPnlAcc = realizedSum + uPnlSum
       const hasTruncatedFills = sortedFills.length >= 500
-      const priorPnl = hasTruncatedFills ? netPnlAcc - fillsTotalPnl : 0
+      const realizedResidual = hasTruncatedFills ? 0 : realizedSum - fillsTotalPnl
+      const residualPerFill = !hasTruncatedFills && sortedFills.length > 0 ? realizedResidual / sortedFills.length : 0
+      const priorPnl = hasTruncatedFills ? realizedSum - fillsTotalPnl : 0
       const eqBase = equity - netPnlAcc
       let cumPnl = priorPnl
 
@@ -970,7 +972,7 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
         const weekAgo = now - 168 * 3600 * 1000
         let preWeekPnl = priorPnl
         for (const f of sortedFills) {
-          const delta = num(f.closedPnl) - num(f.fee)
+          const delta = num(f.closedPnl) - num(f.fee) + residualPerFill
           if (f.time < weekAgo) preWeekPnl += delta
         }
         const startHour = new Date(weekAgo).toISOString().slice(0, 13)
@@ -983,7 +985,7 @@ async function fetchTxFlowVenue(configs: AccountConfig[], targetSymbols: Set<str
         })
 
         for (const f of sortedFills) {
-          cumPnl += num(f.closedPnl) - num(f.fee)
+          cumPnl += num(f.closedPnl) - num(f.fee) + residualPerFill
           const vol = num(f.px) * num(f.sz)
           const dKey = new Date(f.time).toISOString().slice(0, 10)
           const prevD = dMap.get(dKey)
